@@ -1,6 +1,8 @@
 // Core simulation types. The sim layer knows nothing about rendering;
 // x/y coordinates are carried through as opaque layout data for the UI.
 
+import type { TechType } from './tech';
+
 export type NodeKind = 'generator' | 'load' | 'storage' | 'junction';
 export type DispatchMode = 'fixed' | 'loadfollow' | 'merchant' | 'balancing';
 export type LineStatus = 'healthy' | 'tripped';
@@ -34,7 +36,13 @@ export interface GeneratorNode extends BaseNode {
   kind: 'generator';
   /** Capacity made available to the market (MW). */
   committedMW: number;
-  offerPrice: number; // $/MWh
+  /** Fuel/technology type; drives marginal cost, emissions and defaults. */
+  tech: TechType;
+  /**
+   * Manual offer override ($/MWh). null = offer at short-run marginal cost
+   * derived from tech economics (fuel price × heat rate + carbon + VOM).
+   */
+  offerPrice: number | null;
   mode: DispatchMode;
   rampRateMWs: number;
   inertiaH: number; // s, on the machine's own committedMW base

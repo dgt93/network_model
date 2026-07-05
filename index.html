@@ -11,18 +11,46 @@
   <div id="app">
     <header id="topbar">
       <span class="brand">⚡ GridSim</span>
+      <span class="ctl" title="Dynamic: sub-second frequency physics. Planning: quasi-steady hourly/half-hourly operational model.">
+        <select id="mode-select">
+          <option value="dynamic">Dynamic</option>
+          <option value="planning">Planning</option>
+        </select>
+      </span>
       <button id="btn-play" class="primary" title="Run / pause the simulation (Space)">▶ Play</button>
-      <button id="btn-restart" title="Reset time, frequency and protection; keep the network">⟲ Restart</button>
-      <button id="btn-balance" title="One-shot dispatch: jump to the market-cleared balanced point">⚖ Balance</button>
+      <button id="btn-restart" title="Reset the run; keep the network">⟲ Restart</button>
+      <button id="btn-balance" class="dyn-only" title="One-shot dispatch: jump to the market-cleared balanced point">⚖ Balance</button>
+      <span class="ctl plan-only" title="Planning step length">
+        <select id="plan-step">
+          <option value="60">Hourly</option>
+          <option value="30">30-min</option>
+        </select>
+      </span>
+      <span class="ctl plan-only" title="Planning horizon">
+        <select id="plan-horizon">
+          <option value="day">1 day</option>
+          <option value="week" selected>1 week</option>
+          <option value="month">1 month</option>
+          <option value="year">1 year</option>
+        </select>
+      </span>
+      <span class="ctl plan-only" title="Simulation calendar start date">
+        <input id="plan-start" type="date" value="2026-01-05" />
+      </span>
+      <button id="btn-plan-step" class="plan-only" title="Solve one planning step">⏯ Step</button>
+      <button id="btn-plan-run" class="plan-only" title="Solve the whole remaining horizon">⏭ Run to end</button>
       <span class="ctl">
         <label for="speed">Speed</label>
         <input id="speed" type="range" min="1" max="10" step="1" value="1" />
         <span id="speed-val" class="mono">1×</span>
       </span>
-      <label class="ctl toggle" title="Primary droop response"><input id="chk-fcr" type="checkbox" checked />FCR</label>
-      <label class="ctl toggle" title="Secondary frequency restoration"><input id="chk-agc" type="checkbox" checked />AGC</label>
+      <label class="ctl toggle dyn-only" title="Primary droop response"><input id="chk-fcr" type="checkbox" checked />FCR</label>
+      <label class="ctl toggle dyn-only" title="Secondary frequency restoration"><input id="chk-agc" type="checkbox" checked />AGC</label>
       <button id="btn-trip" title="Then click a line to trip it">⚡ Trip line</button>
       <button id="btn-save" title="Export the run's time-series as JSON">⇩ Save data</button>
+      <button id="btn-save-system" title="Save the whole system (topology, units, market, mode) as a v1 system file">⇩ System</button>
+      <button id="btn-load-system" title="Load a v1 system file">⇧ Load</button>
+      <input id="file-load-system" type="file" accept=".json,application/json" hidden />
       <span class="spacer"></span>
       <span id="clock" class="mono">t = 0.0 s</span>
     </header>
@@ -36,6 +64,10 @@
           <h2>Properties</h2>
           <div id="props-body"><p class="hint">Click a node or line to edit it live.</p></div>
         </section>
+        <section id="market-panel">
+          <h2>Market</h2>
+          <div id="market-body"></div>
+        </section>
         <section id="stats-panel">
           <h2>System stats</h2>
           <div id="stats-body"></div>
@@ -43,9 +75,13 @@
       </aside>
     </main>
     <footer id="charts">
-      <div class="chart-box">
+      <div class="chart-box" id="freq-box">
         <h2>Frequency history <span class="chart-sub">per island · 50 Hz reference</span></h2>
         <div class="chart-canvas-wrap"><canvas id="freq-chart"></canvas></div>
+      </div>
+      <div class="chart-box" id="mix-box" hidden>
+        <h2 id="mix-title">Generation mix <span class="chart-sub">average MW by technology · per step</span></h2>
+        <div class="chart-canvas-wrap"><canvas id="mix-chart"></canvas></div>
       </div>
       <div class="chart-box">
         <h2 id="merit-title">Merit order <span class="chart-sub">supply stack · demand · SMP</span></h2>

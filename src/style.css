@@ -66,7 +66,20 @@ body {
 #topbar .toggle { cursor: pointer; user-select: none; }
 #topbar input[type='range'] { width: 90px; accent-color: var(--accent); }
 #topbar input[type='checkbox'] { accent-color: var(--accent); }
+#topbar select, #topbar input[type='date'] {
+  background: var(--surface-2);
+  color: var(--ink-2);
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  padding: 4px 6px;
+  font: inherit;
+}
 #clock { color: var(--muted); }
+
+/* mode-dependent controls */
+.plan-only { display: none !important; }
+body.mode-planning .plan-only { display: inline-flex !important; }
+body.mode-planning .dyn-only { display: none !important; }
 
 /* ---------------------------------------------------------------- middle */
 #middle { flex: 1; display: flex; min-height: 0; }
@@ -101,7 +114,8 @@ body {
   font-weight: 600;
   margin-bottom: 8px;
 }
-#props-panel { flex: 0 0 auto; border-bottom: 1px solid var(--border); max-height: 46%; overflow-y: auto; }
+#props-panel { flex: 0 0 auto; border-bottom: 1px solid var(--border); max-height: 42%; overflow-y: auto; }
+#market-panel { flex: 0 0 auto; border-bottom: 1px solid var(--border); }
 #stats-panel { flex: 1; overflow-y: auto; }
 .hint { color: var(--muted); }
 
@@ -163,6 +177,7 @@ table.units td.off { color: var(--critical); }
   border-top: 1px solid var(--border);
 }
 .chart-box { flex: 1; background: var(--surface); padding: 8px 12px 6px; display: flex; flex-direction: column; min-width: 0; }
+.chart-box[hidden] { display: none; }
 .chart-sub { text-transform: none; letter-spacing: 0; color: var(--muted); font-weight: 400; }
 .chart-canvas-wrap { flex: 1; position: relative; min-height: 0; }
 .chart-canvas-wrap canvas { position: absolute; inset: 0; width: 100%; height: 100%; display: block; }

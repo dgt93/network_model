@@ -1,5 +1,13 @@
 import { VOLL, type GeneratorNode } from './types';
 
+/**
+ * Effective offer resolver: maps a generator to its offer price ($/MWh).
+ * The default uses the manual override directly (0 if unset); the engine
+ * passes a resolver that falls back to tech-derived marginal cost.
+ */
+export type OfferFn = (g: GeneratorNode) => number;
+const rawOffer: OfferFn = (g) => g.offerPrice ?? 0;
+
 export interface DispatchResult {
   /** Base-point instruction per generator id (MW). */
   targets: Map<string, number>;
@@ -26,7 +34,11 @@ export interface DispatchResult {
  * Generators with FCR enabled have their FCR-up band carved out of the
  * capacity offered for energy, so primary reserve headroom actually exists.
  */
-export function meritDispatch(gens: GeneratorNode[], demandMW: number): DispatchResult {
+export function meritDispatch(
+  gens: GeneratorNode[],
+  demandMW: number,
+  offerOf: OfferFn = rawOffer,
+): DispatchResult {
   const targets = new Map<string, number>();
   const online = gens.filter((g) => g.online);
   for (const g of gens) targets.set(g.id, 0);
@@ -44,7 +56,7 @@ export function meritDispatch(gens: GeneratorNode[], demandMW: number): Dispatch
 
   const stack = online
     .filter((g) => g.mode === 'loadfollow' || g.mode === 'merchant')
-    .sort((a, b) => a.offerPrice - b.offerPrice || a.id.localeCompare(b.id));
+    .sort((a, b) => offerOf(a) - offerOf(b) || a.id.localeCompare(b.id));
 
   let smp = 0;
   let anyDispatched = false;
@@ -56,7 +68,7 @@ export function meritDispatch(gens: GeneratorNode[], demandMW: number): Dispatch
     if (take > 0) {
       targets.set(g.id, take);
       residual -= take;
-      smp = g.offerPrice;
+      smp = offerOf(g);
       anyDispatched = true;
     }
   }
@@ -67,7 +79,7 @@ export function meritDispatch(gens: GeneratorNode[], demandMW: number): Dispatch
   } else if (!anyDispatched) {
     // Fixed/self-scheduled generation alone covers demand: price floors at the
     // cheapest available offer, or zero if there is no offer stack.
-    smp = stack.length ? Math.min(...stack.map((g) => g.offerPrice)) : 0;
+    smp = stack.length ? Math.min(...stack.map(offerOf)) : 0;
     if (demandMW <= 1e-9) smp = 0;
   }
   return { targets, smp, shortfallMW };
@@ -80,16 +92,17 @@ export function meritDispatch(gens: GeneratorNode[], demandMW: number): Dispatch
 export interface MeritSegment {
   genId: string;
   name: string;
+  tech: GeneratorNode['tech'];
   price: number;
   fromMW: number;
   toMW: number;
   dispatchedMW: number;
 }
 
-export function meritStack(gens: GeneratorNode[]): MeritSegment[] {
+export function meritStack(gens: GeneratorNode[], offerOf: OfferFn = rawOffer): MeritSegment[] {
   const online = gens
     .filter((g) => g.online && g.mode !== 'balancing')
-    .sort((a, b) => a.offerPrice - b.offerPrice || a.id.localeCompare(b.id));
+    .sort((a, b) => offerOf(a) - offerOf(b) || a.id.localeCompare(b.id));
   const segs: MeritSegment[] = [];
   let cum = 0;
   for (const g of online) {
@@ -98,7 +111,8 @@ export function meritStack(gens: GeneratorNode[]): MeritSegment[] {
     segs.push({
       genId: g.id,
       name: g.name,
-      price: g.mode === 'fixed' ? 0 : g.offerPrice,
+      tech: g.tech,
+      price: g.mode === 'fixed' ? 0 : offerOf(g),
       fromMW: cum,
       toMW: cum + cap,
       dispatchedMW: g.baseTargetMW,

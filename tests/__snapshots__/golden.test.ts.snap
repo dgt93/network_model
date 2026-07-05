@@ -1,0 +1,629 @@
+// Vitest Snapshot v1, https://vitest.dev/guide/snapshot.html
+
+exports[`golden master: dynamic mode > island split on tie trip: over- and under-frequency halves 1`] = `
+[
+  {
+    "gens": [
+      {
+        "agc": 0,
+        "base": 90,
+        "fcr": 0,
+        "id": "n1",
+        "online": true,
+        "out": 90,
+      },
+      {
+        "agc": 0,
+        "base": 50,
+        "fcr": 0,
+        "id": "n3",
+        "online": true,
+        "out": 50,
+      },
+    ],
+    "islands": [
+      {
+        "demand": 140,
+        "f": 50,
+        "key": "n1",
+        "shortfall": 0,
+        "smp": 0,
+        "supplied": 140,
+      },
+    ],
+    "lines": [
+      {
+        "flow": 90,
+        "id": "l5",
+        "st": "healthy",
+      },
+      {
+        "flow": 50,
+        "id": "l6",
+        "st": "healthy",
+      },
+      {
+        "flow": 10,
+        "id": "l7",
+        "st": "healthy",
+      },
+    ],
+    "storage": [],
+    "t": 5,
+  },
+  {
+    "gens": [
+      {
+        "agc": -3.170418,
+        "base": 90,
+        "fcr": -6.856478,
+        "id": "n1",
+        "online": true,
+        "out": 79.973104,
+      },
+      {
+        "agc": 5.435616,
+        "base": 50,
+        "fcr": 3.603151,
+        "id": "n3",
+        "online": true,
+        "out": 50,
+      },
+    ],
+    "islands": [
+      {
+        "demand": 80,
+        "f": 50.504462,
+        "key": "n1",
+        "shortfall": 0,
+        "smp": 0,
+        "supplied": 79.973104,
+      },
+      {
+        "demand": 60,
+        "f": 47.826137,
+        "key": "n3",
+        "shortfall": 10,
+        "smp": 3000,
+        "supplied": 50,
+      },
+    ],
+    "lines": [
+      {
+        "flow": 80,
+        "id": "l5",
+        "st": "healthy",
+      },
+      {
+        "flow": 60,
+        "id": "l6",
+        "st": "healthy",
+      },
+      {
+        "flow": 0,
+        "id": "l7",
+        "st": "tripped",
+      },
+    ],
+    "storage": [],
+    "t": 7,
+  },
+  {
+    "gens": [
+      {
+        "agc": -9.775238,
+        "base": 90,
+        "fcr": -0.226068,
+        "id": "n1",
+        "online": true,
+        "out": 79.998695,
+      },
+      {
+        "agc": 0,
+        "base": 0,
+        "fcr": 0,
+        "id": "n3",
+        "online": false,
+        "out": 0,
+      },
+    ],
+    "islands": [
+      {
+        "demand": 80,
+        "f": 50.005289,
+        "key": "n1",
+        "shortfall": 0,
+        "smp": 0,
+        "supplied": 79.998695,
+      },
+      {
+        "demand": 60,
+        "f": null,
+        "key": "n3",
+        "shortfall": 60,
+        "smp": 0,
+        "supplied": 0,
+      },
+    ],
+    "lines": [
+      {
+        "flow": 80,
+        "id": "l5",
+        "st": "healthy",
+      },
+      {
+        "flow": 0,
+        "id": "l6",
+        "st": "healthy",
+      },
+      {
+        "flow": 0,
+        "id": "l7",
+        "st": "tripped",
+      },
+    ],
+    "storage": [],
+    "t": 37,
+  },
+]
+`;
+
+exports[`golden master: dynamic mode > primary-only response with AGC off settles at droop offset 1`] = `
+{
+  "gens": [
+    {
+      "agc": 0,
+      "base": 80,
+      "fcr": 9.569378,
+      "id": "n1",
+      "online": true,
+      "out": 89.569378,
+    },
+  ],
+  "islands": [
+    {
+      "demand": 90,
+      "f": 49.760766,
+      "key": "n1",
+      "shortfall": 10,
+      "smp": 3000,
+      "supplied": 89.569378,
+    },
+  ],
+  "lines": [
+    {
+      "flow": 90,
+      "id": "l3",
+      "st": "healthy",
+    },
+  ],
+  "storage": [],
+  "t": 90,
+}
+`;
+
+exports[`golden master: dynamic mode > reference scene: balance, demand step, FCR arrest, AGC recovery 1`] = `
+[
+  {
+    "gens": [
+      {
+        "agc": 0,
+        "base": 180,
+        "fcr": 0,
+        "id": "n1",
+        "online": true,
+        "out": 180,
+      },
+      {
+        "agc": 0,
+        "base": 0,
+        "fcr": 0,
+        "id": "n2",
+        "online": true,
+        "out": 0,
+      },
+    ],
+    "islands": [
+      {
+        "demand": 180,
+        "f": 50,
+        "key": "n1",
+        "shortfall": 0,
+        "smp": 25,
+        "supplied": 180,
+      },
+    ],
+    "lines": [
+      {
+        "flow": 180,
+        "id": "l6",
+        "st": "healthy",
+      },
+      {
+        "flow": 0,
+        "id": "l7",
+        "st": "healthy",
+      },
+      {
+        "flow": 0,
+        "id": "l8",
+        "st": "healthy",
+      },
+      {
+        "flow": 180,
+        "id": "l9",
+        "st": "healthy",
+      },
+    ],
+    "storage": [
+      {
+        "id": "n3",
+        "p": 0,
+        "soc": 25,
+      },
+    ],
+    "t": 0,
+  },
+  {
+    "gens": [
+      {
+        "agc": 0,
+        "base": 180,
+        "fcr": 0,
+        "id": "n1",
+        "online": true,
+        "out": 180,
+      },
+      {
+        "agc": 0,
+        "base": 0,
+        "fcr": 0,
+        "id": "n2",
+        "online": true,
+        "out": 0,
+      },
+    ],
+    "islands": [
+      {
+        "demand": 180,
+        "f": 50,
+        "key": "n1",
+        "shortfall": 0,
+        "smp": 25,
+        "supplied": 180,
+      },
+    ],
+    "lines": [
+      {
+        "flow": 180,
+        "id": "l6",
+        "st": "healthy",
+      },
+      {
+        "flow": 0,
+        "id": "l7",
+        "st": "healthy",
+      },
+      {
+        "flow": 0,
+        "id": "l8",
+        "st": "healthy",
+      },
+      {
+        "flow": 180,
+        "id": "l9",
+        "st": "healthy",
+      },
+    ],
+    "storage": [
+      {
+        "id": "n3",
+        "p": 0,
+        "soc": 25,
+      },
+    ],
+    "t": 10,
+  },
+  {
+    "gens": [
+      {
+        "agc": 0.559285,
+        "base": 185,
+        "fcr": 1.083103,
+        "id": "n1",
+        "online": true,
+        "out": 186.642388,
+      },
+      {
+        "agc": 0.223714,
+        "base": 6.605893,
+        "fcr": 0.433241,
+        "id": "n2",
+        "online": true,
+        "out": 7.262848,
+      },
+    ],
+    "islands": [
+      {
+        "demand": 195,
+        "f": 49.974969,
+        "key": "n1",
+        "shortfall": 0,
+        "smp": 60,
+        "supplied": 194.121857,
+      },
+    ],
+    "lines": [
+      {
+        "flow": 187.269633,
+        "id": "l6",
+        "st": "healthy",
+      },
+      {
+        "flow": 7.513746,
+        "id": "l7",
+        "st": "healthy",
+      },
+      {
+        "flow": 0.216621,
+        "id": "l8",
+        "st": "healthy",
+      },
+      {
+        "flow": 195,
+        "id": "l9",
+        "st": "healthy",
+      },
+    ],
+    "storage": [
+      {
+        "id": "n3",
+        "p": 0.216621,
+        "soc": 24.999836,
+      },
+    ],
+    "t": 15,
+  },
+  {
+    "gens": [
+      {
+        "agc": 2.324115,
+        "base": 185,
+        "fcr": -2.335617,
+        "id": "n1",
+        "online": true,
+        "out": 184.988498,
+      },
+      {
+        "agc": 0.929646,
+        "base": 45.467123,
+        "fcr": -0.934247,
+        "id": "n2",
+        "online": true,
+        "out": 45.462522,
+      },
+    ],
+    "islands": [
+      {
+        "demand": 230,
+        "f": 50.028164,
+        "key": "n1",
+        "shortfall": 0,
+        "smp": 60,
+        "supplied": 229.983897,
+      },
+    ],
+    "lines": [
+      {
+        "flow": 185,
+        "id": "l6",
+        "st": "healthy",
+      },
+      {
+        "flow": 45.467123,
+        "id": "l7",
+        "st": "healthy",
+      },
+      {
+        "flow": -0.467123,
+        "id": "l8",
+        "st": "healthy",
+      },
+      {
+        "flow": 230,
+        "id": "l9",
+        "st": "healthy",
+      },
+    ],
+    "storage": [
+      {
+        "id": "n3",
+        "p": -0.467123,
+        "soc": 24.998785,
+      },
+    ],
+    "t": 40,
+  },
+  {
+    "gens": [
+      {
+        "agc": 0.000452,
+        "base": 185,
+        "fcr": -0.000456,
+        "id": "n1",
+        "online": true,
+        "out": 184.999995,
+      },
+      {
+        "agc": 0.000181,
+        "base": 45.000091,
+        "fcr": -0.000183,
+        "id": "n2",
+        "online": true,
+        "out": 45.000089,
+      },
+    ],
+    "islands": [
+      {
+        "demand": 230,
+        "f": 50.000005,
+        "key": "n1",
+        "shortfall": 0,
+        "smp": 60,
+        "supplied": 229.999993,
+      },
+    ],
+    "lines": [
+      {
+        "flow": 185,
+        "id": "l6",
+        "st": "healthy",
+      },
+      {
+        "flow": 45.000091,
+        "id": "l7",
+        "st": "healthy",
+      },
+      {
+        "flow": -0.000091,
+        "id": "l8",
+        "st": "healthy",
+      },
+      {
+        "flow": 230,
+        "id": "l9",
+        "st": "healthy",
+      },
+    ],
+    "storage": [
+      {
+        "id": "n3",
+        "p": -0.000091,
+        "soc": 25,
+      },
+    ],
+    "t": 120,
+  },
+]
+`;
+
+exports[`golden master: dynamic mode > storage frequency response and SoC integration 1`] = `
+[
+  {
+    "gens": [
+      {
+        "agc": 0,
+        "base": 0,
+        "fcr": 0,
+        "id": "n1",
+        "online": false,
+        "out": 0,
+      },
+    ],
+    "islands": [
+      {
+        "demand": 0,
+        "f": null,
+        "key": "n1",
+        "shortfall": 0,
+        "smp": 0,
+        "supplied": 0,
+      },
+      {
+        "demand": 0,
+        "f": null,
+        "key": "n2",
+        "shortfall": 0,
+        "smp": 0,
+        "supplied": 0,
+      },
+      {
+        "demand": 110,
+        "f": null,
+        "key": "n3",
+        "shortfall": 110,
+        "smp": 0,
+        "supplied": 0,
+      },
+    ],
+    "lines": [
+      {
+        "flow": 0,
+        "id": "l4",
+        "st": "tripped",
+      },
+      {
+        "flow": 0,
+        "id": "l5",
+        "st": "tripped",
+      },
+    ],
+    "storage": [
+      {
+        "id": "n2",
+        "p": 0,
+        "soc": 19.994375,
+      },
+    ],
+    "t": 15,
+  },
+  {
+    "gens": [
+      {
+        "agc": 0,
+        "base": 0,
+        "fcr": 0,
+        "id": "n1",
+        "online": false,
+        "out": 0,
+      },
+    ],
+    "islands": [
+      {
+        "demand": 0,
+        "f": null,
+        "key": "n1",
+        "shortfall": 0,
+        "smp": 0,
+        "supplied": 0,
+      },
+      {
+        "demand": 0,
+        "f": null,
+        "key": "n2",
+        "shortfall": 0,
+        "smp": 0,
+        "supplied": 0,
+      },
+      {
+        "demand": 110,
+        "f": null,
+        "key": "n3",
+        "shortfall": 110,
+        "smp": 0,
+        "supplied": 0,
+      },
+    ],
+    "lines": [
+      {
+        "flow": 0,
+        "id": "l4",
+        "st": "tripped",
+      },
+      {
+        "flow": 0,
+        "id": "l5",
+        "st": "tripped",
+      },
+    ],
+    "storage": [
+      {
+        "id": "n2",
+        "p": 0,
+        "soc": 19.994375,
+      },
+    ],
+    "t": 75,
+  },
+]
+`;

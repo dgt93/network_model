@@ -1,4 +1,5 @@
 import type { Engine } from '../sim/engine';
+import { TECH_SPECS, TECH_TYPES, emissionsRate, type TechType } from '../sim/tech';
 import { isGenerator, isLoad, isStorage, type DispatchMode, type GridNode, type Line } from '../sim/types';
 import { NODE_COLORS } from './theme';
 import type { UiState } from './renderer';
@@ -55,7 +56,27 @@ export class PropsPanel {
 
     if (isGenerator(n)) {
       this.numRow('Committed MW', n.committedMW, 0, 10000, 5, (v) => (n.committedMW = v));
-      this.numRow('Offer price $/MWh', n.offerPrice, 0, 3000, 1, (v) => (n.offerPrice = v));
+      this.selectRow<TechType>(
+        'Technology',
+        n.tech,
+        TECH_TYPES.map((t) => [t, TECH_SPECS[t].label] as [TechType, string]),
+        (v) => {
+          n.tech = v;
+          n.inertiaH = TECH_SPECS[v].defaultInertiaH;
+          n.rampRateMWs = TECH_SPECS[v].defaultRampMWs;
+          this.builtFor = null; // rebuild: inertia/ramp/offers changed
+          this.refresh();
+        },
+      );
+      this.checkRow('Manual offer override', n.offerPrice !== null, (v) => {
+        n.offerPrice = v ? Math.round(this.engine.offerOf(n)) : null;
+        this.builtFor = null;
+        this.refresh();
+      });
+      if (n.offerPrice !== null) {
+        this.numRow('Offer price $/MWh', n.offerPrice, 0, 3000, 1, (v) => (n.offerPrice = v));
+      }
+      this.liveRow(n.offerPrice !== null ? 'Offer (manual)' : 'Offer (marginal cost)', 'gen-offer');
       this.selectRow<DispatchMode>(
         'Dispatch mode',
         n.mode,
@@ -149,6 +170,10 @@ export class PropsPanel {
       const n = this.engine.nodes.get(sel.id);
       if (!n) return;
       if (isGenerator(n)) {
+        this.setLive(
+          'gen-offer',
+          `$${this.engine.offerOf(n).toFixed(1)}/MWh · ${emissionsRate(n.tech).toFixed(2)} tCO₂/MWh`,
+        );
         this.setLive('gen-out', `${n.outputMW.toFixed(1)} MW${n.online ? '' : ' (offline)'}`);
         this.setLive(
           'gen-split',

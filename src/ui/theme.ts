@@ -1,4 +1,6 @@
 // Dark-mode palette (validated categorical set — see DECISIONS.md / dataviz).
+import type { TechType } from '../sim/tech';
+
 export const SURFACE = '#1a1a19';
 export const PAGE = '#0d0d0d';
 export const INK = '#ffffff';
@@ -26,6 +28,29 @@ export const STATUS = {
   serious: '#ec835a',
   critical: '#d03b3b',
 };
+
+/**
+ * Fixed tech → color assignment (color follows the entity, never its rank),
+ * drawn from the validated categorical set with semantic leanings where the
+ * palette allows (solar=yellow, hydro=blue, nuclear=violet…). Stack adjacency
+ * in TECH_STACK_ORDER was re-validated on the dark surface: worst CVD pair is
+ * in the floor band and is mitigated by legend + 2px gaps + hover tooltips.
+ */
+export const TECH_COLORS: Record<TechType, string> = {
+  nuclear: '#9085e9',
+  coal: '#d95926',
+  biomass: '#199e70',
+  ccgt: '#e66767',
+  ocgt: '#d55181',
+  hydro: '#3987e5',
+  wind: '#008300',
+  solar: '#c98500',
+};
+
+/** Bottom-to-top stacking order for the generation-mix chart (baseload first). */
+export const TECH_STACK_ORDER: TechType[] = [
+  'nuclear', 'coal', 'biomass', 'ccgt', 'ocgt', 'hydro', 'wind', 'solar',
+];
 
 export const NODE_COLORS: Record<string, string> = {
   generator: '#3987e5',

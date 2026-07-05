@@ -20,7 +20,19 @@ import {
 } from './types';
 import { findIslands } from './network';
 import { solveDcFlow } from './dcflow';
-import { meritDispatch } from './dispatch';
+import { SmpPricing, effectiveOffer, type PricingScheme } from './pricing';
+import { defaultMarketParams, type MarketParams } from './tech';
+import {
+  DEFAULT_START_ISO,
+  HORIZONS,
+  horizonSteps,
+  instantAt,
+  type CalendarInstant,
+  type HorizonKey,
+  type StepMinutes,
+} from './calendar';
+import { planningFreq, solvePlanningStep, type PlanningStepRecord } from './planning';
+import { hydrateLine, hydrateNode, type SystemFileV1 } from './serialize';
 
 export const DT = 0.1; // fixed physics step (s of sim time)
 const HISTORY_WINDOW_S = 180;
@@ -37,6 +49,14 @@ export interface ProtectionEvent {
   message: string;
 }
 
+export type RunMode = 'dynamic' | 'planning';
+
+export interface PlanningConfig {
+  stepMinutes: StepMinutes;
+  horizon: HorizonKey;
+  startISO: string;
+}
+
 export class Engine {
   nodes = new Map<string, GridNode>();
   lines = new Map<string, Line>();
@@ -47,6 +67,18 @@ export class Engine {
   fcrEnabled = true;
   agcEnabled = true;
   events: ProtectionEvent[] = [];
+
+  /** Economic inputs to price formation (fuel prices, carbon price). */
+  market: MarketParams = defaultMarketParams();
+  /** Pricing seam: swap for a nodal scheme later without touching the engine. */
+  pricing: PricingScheme = new SmpPricing();
+
+  // ---- run mode (dynamic = sub-second physics; planning = quasi-steady) ----
+  mode: RunMode = 'dynamic';
+  planningConfig: PlanningConfig = { stepMinutes: 60, horizon: 'week', startISO: DEFAULT_START_ISO };
+  planningStepIndex = 0;
+  planningHistory: PlanningStepRecord[] = [];
+  private planningAccum = 0;
 
   /** Per-island frequency traces for charting, keyed by island key. */
   freqHistory = new Map<string, FreqSample[]>();
@@ -71,7 +103,8 @@ export class Engine {
           id, kind, x, y,
           name: `Gen ${seq}`,
           committedMW: 100,
-          offerPrice: 40,
+          tech: 'ccgt',
+          offerPrice: null, // offer at tech marginal cost unless overridden
           mode: 'loadfollow',
           rampRateMWs: 2,
           inertiaH: 5,
@@ -180,6 +213,50 @@ export class Engine {
     return `Line ${a}–${b}`;
   }
 
+  /**
+   * Replace the whole system from a v1 system file: topology, configs,
+   * market and mode/horizon settings. All transient state is discarded and
+   * the file's run mode is re-entered through the normal handoff.
+   */
+  replaceSystem(file: SystemFileV1) {
+    this.running = false;
+    this.nodes.clear();
+    this.lines.clear();
+    this.nodeFreq.clear();
+    this.events = [];
+    this.freqHistory.clear();
+    this.log = [];
+    this.lastLogT = -Infinity;
+    this.agcIntegral.clear();
+    this.timeS = 0;
+    this.accumulator = 0;
+    this.counters = { generator: 0, load: 0, storage: 0, junction: 0 };
+    let maxId = 0;
+    for (const sn of file.nodes) {
+      const n = hydrateNode(sn);
+      this.nodes.set(n.id, n);
+      this.nodeFreq.set(n.id, NOMINAL_HZ);
+      this.counters[n.kind]++;
+      maxId = Math.max(maxId, idNum(n.id));
+    }
+    for (const sl of file.lines) {
+      if (!this.nodes.has(sl.from) || !this.nodes.has(sl.to)) continue;
+      const l = hydrateLine(sl);
+      this.lines.set(l.id, l);
+      maxId = Math.max(maxId, idNum(l.id));
+    }
+    this.idCounter = maxId;
+    this.market = {
+      carbonPricePerT: file.market.carbonPricePerT,
+      fuelPricesPerGJ: { ...file.market.fuelPricesPerGJ },
+    };
+    this.planningConfig = { ...file.planning };
+    this.resetPlanningRun();
+    this.mode = file.mode;
+    if (this.mode === 'planning') this.stepPlanning();
+    else this.balance();
+  }
+
   // ---------------------------------------------------------------- controls
 
   /** One-shot solve: clear the market and jump the system to the balanced point. */
@@ -191,7 +268,7 @@ export class Engine {
     for (const isl of this.islands) {
       const gens = this.islandGens(isl);
       const demand = this.islandDemand(isl);
-      const { targets } = meritDispatch(gens, demand);
+      const { targets } = this.clearIsland(isl, demand);
       for (const g of gens) {
         g.baseTargetMW = targets.get(g.id) ?? 0;
         g.baseMW = g.baseTargetMW;
@@ -239,18 +316,144 @@ export class Engine {
         n.powerMW = 0;
       }
     }
-    this.balance();
+    this.resetPlanningRun();
+    if (this.mode === 'planning') {
+      this.stepPlanning();
+    } else {
+      this.balance();
+    }
   }
 
-  /** Advance sim time by real elapsed time * speed, in fixed DT substeps. */
+  /**
+   * Advance the simulation by real elapsed time.
+   * Dynamic mode: speed × real time in fixed DT physics substeps.
+   * Planning mode: `speed` calendar steps per real second, until the horizon.
+   */
   tick(realDtS: number) {
     if (!this.running) return;
+    if (this.mode === 'planning') {
+      this.planningAccum += Math.min(realDtS, 0.25) * this.speed;
+      let steps = 0;
+      while (this.planningAccum >= 1 && steps < 50) {
+        if (!this.stepPlanning()) {
+          this.running = false;
+          break;
+        }
+        this.planningAccum -= 1;
+        steps++;
+      }
+      return;
+    }
     this.accumulator += Math.min(realDtS, 0.25) * this.speed;
     let steps = 0;
     while (this.accumulator >= DT && steps < 200) {
       this.step(DT);
       this.accumulator -= DT;
       steps++;
+    }
+  }
+
+  // ------------------------------------------------------------ mode switch
+
+  /**
+   * Dual-mode handoff contract (see DECISIONS.md):
+   * carries over — topology, all unit/line configuration, storage SoC,
+   * generator online flags, line trip status, market params.
+   * resets — every sub-second transient (frequency, FCR/AGC components, AGC
+   * integrators, histories, protection timers) and the mode's own clock.
+   * Entering dynamic re-initialises at the market-cleared balanced point at
+   * nominal frequency; entering planning starts a fresh run at step 0 and
+   * solves the first step immediately.
+   */
+  setMode(mode: RunMode) {
+    if (mode === this.mode) return;
+    this.running = false;
+    this.mode = mode;
+    if (mode === 'planning') {
+      this.resetPlanningRun();
+      this.stepPlanning();
+    } else {
+      this.timeS = 0;
+      this.accumulator = 0;
+      this.freqHistory.clear();
+      this.log = [];
+      this.lastLogT = -Infinity;
+      this.agcIntegral.clear();
+      for (const l of this.lines.values()) l.overloadS = 0;
+      for (const n of this.nodes.values()) this.nodeFreq.set(n.id, NOMINAL_HZ);
+      this.balance();
+    }
+  }
+
+  // -------------------------------------------------------- planning driver
+
+  get planningTotalSteps(): number {
+    return horizonSteps(this.planningConfig.horizon, this.planningConfig.stepMinutes);
+  }
+
+  get planningDone(): boolean {
+    return this.planningStepIndex >= this.planningTotalSteps;
+  }
+
+  /** Calendar instant of the last solved step (or the start before any). */
+  get planningInstant(): CalendarInstant {
+    const cfg = { startISO: this.planningConfig.startISO, stepMinutes: this.planningConfig.stepMinutes };
+    return instantAt(cfg, Math.max(0, this.planningStepIndex - 1));
+  }
+
+  get planningHorizonLabel(): string {
+    return HORIZONS[this.planningConfig.horizon].label;
+  }
+
+  /** Restart the planning run (keeps network, market, config). */
+  resetPlanningRun() {
+    this.planningStepIndex = 0;
+    this.planningHistory = [];
+    this.planningAccum = 0;
+  }
+
+  /** Solve one planning step. Returns false when the horizon is complete. */
+  stepPlanning(): boolean {
+    if (this.mode !== 'planning' || this.planningDone) return false;
+    const cfg = { startISO: this.planningConfig.startISO, stepMinutes: this.planningConfig.stepMinutes };
+    const instant = instantAt(cfg, this.planningStepIndex);
+    const rec = solvePlanningStep(
+      this.nodes,
+      this.lines,
+      this.market,
+      this.pricing,
+      instant,
+      this.planningConfig.stepMinutes,
+      this.planningStepIndex,
+    );
+    this.planningHistory.push(rec);
+    this.planningStepIndex++;
+    this.applyPlanningToIslands(rec);
+    return true;
+  }
+
+  /** Solve the remaining horizon in one burst. */
+  runPlanningToEnd() {
+    let guard = 0;
+    while (this.stepPlanning() && guard++ < 100000) {
+      /* advance */
+    }
+    this.running = false;
+  }
+
+  private applyPlanningToIslands(rec: PlanningStepRecord) {
+    this.recomputeIslands();
+    for (const isl of this.islands) {
+      const r = rec.islands.find((x) => x.key === isl.key);
+      if (!r) continue;
+      isl.smp = r.price;
+      isl.demandMW = r.demandMW;
+      isl.suppliedMW = r.suppliedMW;
+      isl.shortfallMW = r.unservedMW;
+      isl.energised = r.energised;
+      isl.freqHz = planningFreq(r.energised);
+      isl.inertiaMWs = 0;
+      for (const id of isl.nodeIds) this.nodeFreq.set(id, isl.freqHz);
     }
   }
 
@@ -331,7 +534,7 @@ export class Engine {
 
     // 3. Merit-order economic dispatch against residual demand.
     const residualDemand = isl.demandMW - storageNet;
-    const { targets, smp, shortfallMW } = meritDispatch(gens, residualDemand);
+    const { targets, smp, shortfallMW } = this.clearIsland(isl, residualDemand);
     isl.smp = smp;
     isl.shortfallMW = shortfallMW;
     for (const g of online) g.baseTargetMW = targets.get(g.id) ?? 0;
@@ -448,6 +651,26 @@ export class Engine {
   }
 
   // ------------------------------------------------------------------ helpers
+
+  /** Effective offer for a unit under current market params ($/MWh). */
+  offerOf = (g: GeneratorNode): number => effectiveOffer(g, this.market);
+
+  /** Clear one island's energy market through the pricing scheme. */
+  private clearIsland(isl: IslandState, demandMW: number) {
+    const demandByNode = new Map<string, number>();
+    for (const l of this.islandLoads(isl)) {
+      demandByNode.set(l.id, (demandByNode.get(l.id) ?? 0) + l.demandMW);
+    }
+    const res = this.pricing.clear({
+      gens: this.islandGens(isl),
+      demandMW,
+      nodeIds: isl.nodeIds,
+      demandByNode,
+      lines: [...this.lines.values()],
+      market: this.market,
+    });
+    return { targets: res.targets, smp: res.prices.systemPrice, shortfallMW: res.shortfallMW };
+  }
 
   private recomputeIslands() {
     const groups = findIslands([...this.nodes.values()], [...this.lines.values()]);
@@ -578,9 +801,13 @@ export class Engine {
     return JSON.stringify(
       {
         exportedAt: new Date().toISOString(),
+        mode: this.mode,
         simTimeS: round3(this.timeS),
         events: this.events,
         samples: this.log,
+        planning: this.planningHistory.length
+          ? { config: this.planningConfig, steps: this.planningHistory }
+          : undefined,
       },
       null,
       1,
@@ -590,6 +817,10 @@ export class Engine {
 
 function clamp(x: number, lo: number, hi: number): number {
   return Math.min(hi, Math.max(lo, x));
+}
+function idNum(id: string): number {
+  const m = id.match(/\d+/);
+  return m ? parseInt(m[0], 10) : 0;
 }
 function round3(x: number): number {
   return Math.round(x * 1000) / 1000;

@@ -10,6 +10,7 @@ function gen(opts: Partial<GeneratorNode> & { committedMW: number; offerPrice: n
     name: `G${seq}`,
     x: 0,
     y: 0,
+    tech: 'ccgt',
     mode: 'loadfollow' as DispatchMode,
     rampRateMWs: 5,
     inertiaH: 5,

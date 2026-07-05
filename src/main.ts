@@ -1,9 +1,12 @@
-import { Engine } from './sim/engine';
+import { Engine, type RunMode } from './sim/engine';
+import { loadSystem, parseSystemFile, serializeSystem } from './sim/serialize';
+import type { HorizonKey, StepMinutes } from './sim/calendar';
 import { Renderer, type UiState } from './ui/renderer';
 import { Interactions } from './ui/interactions';
 import { PropsPanel } from './ui/panel';
 import { StatsPanel } from './ui/stats';
-import { FreqChart, MeritChart } from './ui/charts';
+import { MarketPanel } from './ui/market';
+import { FreqChart, MeritChart, MixChart } from './ui/charts';
 
 const engine = new Engine();
 
@@ -21,7 +24,14 @@ const tooltip = document.getElementById('tooltip')!;
 const renderer = new Renderer(canvas, engine, ui);
 const props = new PropsPanel(engine, ui);
 const stats = new StatsPanel(engine);
+const market = new MarketPanel(engine);
 const freqChart = new FreqChart(document.getElementById('freq-chart') as HTMLCanvasElement, engine, tooltip);
+const mixChart = new MixChart(
+  document.getElementById('mix-chart') as HTMLCanvasElement,
+  engine,
+  tooltip,
+  document.getElementById('mix-title')!,
+);
 const meritChart = new MeritChart(
   document.getElementById('merit-chart') as HTMLCanvasElement,
   engine,
@@ -69,8 +79,13 @@ document.getElementById('btn-balance')!.addEventListener('click', () => {
 
 speedInput.addEventListener('input', () => {
   engine.speed = parseInt(speedInput.value, 10);
-  speedVal.textContent = `${engine.speed}×`;
+  syncSpeedLabel();
 });
+
+function syncSpeedLabel() {
+  // Dynamic: sim-time multiplier. Planning: calendar steps per real second.
+  speedVal.textContent = engine.mode === 'planning' ? `${engine.speed} st/s` : `${engine.speed}×`;
+}
 
 (document.getElementById('chk-fcr') as HTMLInputElement).addEventListener('change', (e) => {
   engine.fcrEnabled = (e.target as HTMLInputElement).checked;
@@ -83,6 +98,89 @@ btnTrip.addEventListener('click', () => {
   ui.tripArm = !ui.tripArm;
   ui.drawFrom = null;
   syncTripButton();
+});
+
+// -------------------------------------------------------------- mode switch
+
+const modeSelect = document.getElementById('mode-select') as HTMLSelectElement;
+const planStep = document.getElementById('plan-step') as HTMLSelectElement;
+const planHorizon = document.getElementById('plan-horizon') as HTMLSelectElement;
+const planStart = document.getElementById('plan-start') as HTMLInputElement;
+const freqBox = document.getElementById('freq-box')!;
+const mixBox = document.getElementById('mix-box')!;
+
+modeSelect.addEventListener('change', () => {
+  engine.setMode(modeSelect.value as RunMode);
+  syncModeUI();
+});
+
+planStep.addEventListener('change', () => {
+  engine.planningConfig.stepMinutes = parseInt(planStep.value, 10) as StepMinutes;
+  engine.resetPlanningRun();
+  engine.stepPlanning();
+});
+planHorizon.addEventListener('change', () => {
+  engine.planningConfig.horizon = planHorizon.value as HorizonKey;
+  engine.resetPlanningRun();
+  engine.stepPlanning();
+});
+planStart.addEventListener('change', () => {
+  if (!planStart.value) return;
+  engine.planningConfig.startISO = `${planStart.value}T00:00:00Z`;
+  engine.resetPlanningRun();
+  engine.stepPlanning();
+});
+
+document.getElementById('btn-plan-step')!.addEventListener('click', () => {
+  engine.stepPlanning();
+});
+document.getElementById('btn-plan-run')!.addEventListener('click', () => {
+  engine.runPlanningToEnd();
+  syncPlayButton();
+});
+
+function syncModeUI() {
+  const planning = engine.mode === 'planning';
+  document.body.classList.toggle('mode-planning', planning);
+  modeSelect.value = engine.mode;
+  planStep.value = String(engine.planningConfig.stepMinutes);
+  planHorizon.value = engine.planningConfig.horizon;
+  planStart.value = engine.planningConfig.startISO.slice(0, 10);
+  freqBox.hidden = planning;
+  mixBox.hidden = !planning;
+  syncPlayButton();
+  syncSpeedLabel();
+  props.refresh();
+}
+
+// ------------------------------------------------------- system save / load
+
+document.getElementById('btn-save-system')!.addEventListener('click', () => {
+  const file = serializeSystem(engine);
+  const blob = new Blob([JSON.stringify(file, null, 1)], { type: 'application/json' });
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement('a');
+  a.href = url;
+  a.download = 'gridsim-system.json';
+  a.click();
+  URL.revokeObjectURL(url);
+});
+
+const fileInput = document.getElementById('file-load-system') as HTMLInputElement;
+document.getElementById('btn-load-system')!.addEventListener('click', () => fileInput.click());
+fileInput.addEventListener('change', async () => {
+  const f = fileInput.files?.[0];
+  fileInput.value = '';
+  if (!f) return;
+  try {
+    loadSystem(engine, parseSystemFile(await f.text()));
+    ui.selection = null;
+    market.refreshFromEngine();
+    props.refresh();
+    syncModeUI();
+  } catch (err) {
+    engine.events.push({ t: engine.timeS, message: `Load failed: ${(err as Error).message}` });
+  }
 });
 
 document.getElementById('btn-save')!.addEventListener('click', () => {
@@ -125,16 +223,21 @@ function buildStarterScene() {
   const g1 = engine.addNode('generator', -240, -80);
   if (g1.kind === 'generator') {
     g1.name = 'Coal 1';
+    g1.tech = 'coal';
+    g1.offerPrice = null; // offer at coal marginal cost
     g1.committedMW = 200;
-    g1.offerPrice = 25;
+    g1.inertiaH = 6;
+    g1.rampRateMWs = 2;
     g1.fcrUpMW = 15;
     g1.fcrDownMW = 15;
   }
   const g2 = engine.addNode('generator', -240, 120);
   if (g2.kind === 'generator') {
     g2.name = 'Gas Peaker';
+    g2.tech = 'ocgt';
+    g2.offerPrice = null; // offer at OCGT marginal cost
     g2.committedMW = 80;
-    g2.offerPrice = 60;
+    g2.rampRateMWs = 5;
   }
   const st = engine.addNode('storage', 0, 180);
   const j = engine.addNode('junction', 0, 20);
@@ -158,22 +261,37 @@ function buildStarterScene() {
 }
 
 buildStarterScene();
-syncPlayButton();
+syncModeUI();
 
 // --------------------------------------------------------------- main loop
 
+const DOW = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];
+function planningClockText(): string {
+  const d = engine.planningInstant.date;
+  const hh = `${String(d.getUTCHours()).padStart(2, '0')}:${String(d.getUTCMinutes()).padStart(2, '0')}`;
+  const done = Math.min(engine.planningStepIndex, engine.planningTotalSteps);
+  return `${DOW[d.getUTCDay()]} ${d.getUTCDate()}/${d.getUTCMonth() + 1}/${d.getUTCFullYear()} ${hh} · step ${done}/${engine.planningTotalSteps}`;
+}
+
 let lastT = performance.now();
+let wasRunning = engine.running;
 function frame(now: number) {
   const dt = (now - lastT) / 1000;
   lastT = now;
   engine.tick(dt);
+  if (engine.running !== wasRunning) {
+    wasRunning = engine.running; // e.g. planning horizon completed
+    syncPlayButton();
+  }
   renderer.draw();
-  freqChart.draw();
+  if (engine.mode === 'planning') mixChart.draw();
+  else freqChart.draw();
   meritChart.draw();
   props.refresh();
   stats.refresh(now);
   pumpToasts();
-  clock.textContent = `t = ${engine.timeS.toFixed(1)} s`;
+  clock.textContent =
+    engine.mode === 'planning' ? planningClockText() : `t = ${engine.timeS.toFixed(1)} s`;
   requestAnimationFrame(frame);
 }
 requestAnimationFrame(frame);
