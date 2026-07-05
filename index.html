@@ -1,0 +1,61 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>GridSim — keep the lights on</title>
+  <link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'><text y='.9em' font-size='90'>⚡</text></svg>" />
+  <link rel="stylesheet" href="/src/style.css" />
+</head>
+<body>
+  <div id="app">
+    <header id="topbar">
+      <span class="brand">⚡ GridSim</span>
+      <button id="btn-play" class="primary" title="Run / pause the simulation (Space)">▶ Play</button>
+      <button id="btn-restart" title="Reset time, frequency and protection; keep the network">⟲ Restart</button>
+      <button id="btn-balance" title="One-shot dispatch: jump to the market-cleared balanced point">⚖ Balance</button>
+      <span class="ctl">
+        <label for="speed">Speed</label>
+        <input id="speed" type="range" min="1" max="10" step="1" value="1" />
+        <span id="speed-val" class="mono">1×</span>
+      </span>
+      <label class="ctl toggle" title="Primary droop response"><input id="chk-fcr" type="checkbox" checked />FCR</label>
+      <label class="ctl toggle" title="Secondary frequency restoration"><input id="chk-agc" type="checkbox" checked />AGC</label>
+      <button id="btn-trip" title="Then click a line to trip it">⚡ Trip line</button>
+      <button id="btn-save" title="Export the run's time-series as JSON">⇩ Save data</button>
+      <span class="spacer"></span>
+      <span id="clock" class="mono">t = 0.0 s</span>
+    </header>
+    <main id="middle">
+      <div id="canvas-wrap">
+        <canvas id="grid-canvas"></canvas>
+        <div id="canvas-hint">Right-click the canvas to add equipment · right-click a node to wire a line · drag to pan · scroll to zoom</div>
+      </div>
+      <aside id="sidebar">
+        <section id="props-panel">
+          <h2>Properties</h2>
+          <div id="props-body"><p class="hint">Click a node or line to edit it live.</p></div>
+        </section>
+        <section id="stats-panel">
+          <h2>System stats</h2>
+          <div id="stats-body"></div>
+        </section>
+      </aside>
+    </main>
+    <footer id="charts">
+      <div class="chart-box">
+        <h2>Frequency history <span class="chart-sub">per island · 50 Hz reference</span></h2>
+        <div class="chart-canvas-wrap"><canvas id="freq-chart"></canvas></div>
+      </div>
+      <div class="chart-box">
+        <h2 id="merit-title">Merit order <span class="chart-sub">supply stack · demand · SMP</span></h2>
+        <div class="chart-canvas-wrap"><canvas id="merit-chart"></canvas></div>
+      </div>
+    </footer>
+  </div>
+  <div id="ctx-menu" hidden></div>
+  <div id="tooltip" hidden></div>
+  <div id="toasts"></div>
+  <script type="module" src="/src/main.ts"></script>
+</body>
+</html>
