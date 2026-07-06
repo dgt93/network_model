@@ -1,4 +1,5 @@
 import type { Engine } from '../sim/engine';
+import { UNIT_TYPES } from '../sim/unittypes';
 import type { NodeKind } from '../sim/types';
 import { Renderer, type UiState } from './renderer';
 
@@ -118,12 +119,14 @@ export class Interactions {
         this.onSelectionChange();
         this.onTopologyChange();
       };
-      this.showMenu(e.clientX, e.clientY, [
-        { label: '⚙ Add Generator', action: add('generator') },
-        { label: '◼ Add Load', action: add('load') },
-        { label: '▤ Add Storage', action: add('storage') },
-        { label: '• Add Junction', action: add('junction') },
-      ]);
+      this.showMenu(
+        e.clientX,
+        e.clientY,
+        Object.values(UNIT_TYPES).map((spec) => ({
+          label: `${spec.icon} Add ${spec.label}`,
+          action: add(spec.id),
+        })),
+      );
     }
   }
 

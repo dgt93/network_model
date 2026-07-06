@@ -35,14 +35,14 @@ export class StatsPanel {
       const freq = Number.isFinite(isl.freqHz) ? `${isl.freqHz.toFixed(3)} Hz` : 'de-energised';
       const dev = Math.abs(isl.freqHz - 50);
       const cls = !Number.isFinite(isl.freqHz) || dev > 0.5 ? 'bad' : dev > 0.1 ? 'warn' : 'ok';
-      const gens = e.islandGens(isl);
-      const stores = e.islandStorage(isl);
-      const storageNet = stores.reduce((s, st) => s + st.powerMW, 0);
+      const gens = e.islandMarketUnits(isl);
+      const stores = e.islandSetpointUnits(isl);
+      const storageNet = stores.reduce((s, st) => s + st.dispatch.outputMW, 0);
       const smp = isl.energised ? (isl.smp >= VOLL ? `$${VOLL} (scarcity)` : `$${isl.smp.toFixed(0)}/MWh`) : '—';
 
       let rows = '';
       for (const g of gens) {
-        rows += `<tr><td class="name${g.online ? '' : ' off'}">${esc(g.name)}${g.online ? '' : ' ✕'}</td><td>${g.baseMW.toFixed(1)}</td><td>${signed(g.fcrMW)}</td><td>${signed(g.agcMW)}</td><td><b>${g.outputMW.toFixed(1)}</b></td></tr>`;
+        rows += `<tr><td class="name${g.online ? '' : ' off'}">${esc(g.name)}${g.online ? '' : ' ✕'}</td><td>${g.dispatch.baseMW.toFixed(1)}</td><td>${signed(g.freq?.fcrMW ?? 0)}</td><td>${signed(g.dispatch.agcMW)}</td><td><b>${g.dispatch.outputMW.toFixed(1)}</b></td></tr>`;
       }
       const genTable = gens.length
         ? `<table class="units"><tr><th>Generator</th><th>Base</th><th>FCR</th><th>AGC</th><th>MW</th></tr>${rows}</table>`
@@ -50,7 +50,9 @@ export class StatsPanel {
 
       let stoRows = '';
       for (const s of stores) {
-        stoRows += `<tr><td class="name">${esc(s.name)}</td><td>${signed(s.powerMW)}</td><td>${signed(s.fcrMW)}</td><td>${s.socMWh.toFixed(1)}</td><td>${((s.socMWh / Math.max(s.capacityMWh, 1e-9)) * 100).toFixed(0)}%</td></tr>`;
+        const soc = s.storage?.socMWh ?? 0;
+        const cap = s.storage?.capacityMWh ?? 0;
+        stoRows += `<tr><td class="name">${esc(s.name)}</td><td>${signed(s.dispatch.outputMW)}</td><td>${signed(s.freq?.fcrMW ?? 0)}</td><td>${soc.toFixed(1)}</td><td>${((soc / Math.max(cap, 1e-9)) * 100).toFixed(0)}%</td></tr>`;
       }
       const stoTable = stores.length
         ? `<table class="units"><tr><th>Storage</th><th>MW</th><th>FCR</th><th>MWh</th><th>SoC</th></tr>${stoRows}</table>`
@@ -123,11 +125,12 @@ export class StatsPanel {
 
     for (const isl of e.islands) {
       const name = esc(e.nodes.get(isl.key)?.name ?? isl.key);
-      const gens = e.islandGens(isl);
+      const gens = e.islandMarketUnits(isl);
       let rows = '';
       for (const g of gens) {
-        const sw = `<span class="swatch" style="background:${TECH_COLORS[g.tech]}"></span>`;
-        rows += `<tr><td class="name${g.online ? '' : ' off'}">${sw}${esc(g.name)}${g.online ? '' : ' ✕'}</td><td>${TECH_SPECS[g.tech].label}</td><td>$${e.offerOf(g).toFixed(0)}</td><td><b>${g.outputMW.toFixed(1)}</b></td></tr>`;
+        const tech = g.emitting?.tech;
+        const sw = tech ? `<span class="swatch" style="background:${TECH_COLORS[tech]}"></span>` : '';
+        rows += `<tr><td class="name${g.online ? '' : ' off'}">${sw}${esc(g.name)}${g.online ? '' : ' ✕'}</td><td>${tech ? TECH_SPECS[tech].label : '—'}</td><td>$${e.offerOf(g).toFixed(0)}</td><td><b>${g.dispatch.outputMW.toFixed(1)}</b></td></tr>`;
       }
       const genTable = gens.length
         ? `<table class="units"><tr><th>Generator</th><th>Tech</th><th>Offer</th><th>MW</th></tr>${rows}</table>`

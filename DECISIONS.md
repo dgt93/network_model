@@ -333,3 +333,145 @@ panel rather than a second axis (no dual-axis charts). The merit-order chart
 now colors segments by tech too, so both charts read as one system. The
 frequency chart and the mix chart swap with the mode — each mode shows the
 output that is defined for it.
+
+---
+
+# The trait run (behaviour traits, profiles, weather, composed units)
+
+## 17. Survey: the unit model as it stands before the trait refactor
+
+Recorded at the start of this run, before any code was changed.
+
+**The unit model is a closed discriminated union.** `types.ts` defines
+`GridNode = GeneratorNode | LoadNode | StorageNode | JunctionNode`, keyed by
+`kind: NodeKind`. Units are plain mutable interfaces (no classes); every node
+mixes *config* fields and *dynamic state* fields side by side:
+
+- `GeneratorNode` — config: `committedMW`, `tech` (drives marginal cost,
+  emissions, defaults), `offerPrice: number | null` (null = offer at tech
+  marginal cost), `mode` (fixed/loadfollow/merchant/balancing), `rampRateMWs`,
+  `inertiaH`, `fcrEnabled`, `fcrUpMW/fcrDownMW`, `online`; dynamics:
+  `baseTargetMW`, `baseMW`, `fcrMW`, `agcMW`, `outputMW`.
+- `LoadNode` — config: `demandTargetMW`, `rampRateMWs`, `autoCurve`; dynamics:
+  `demandMW`, `servedMW`.
+- `StorageNode` — config: `capacityMWh`, `maxPowerMW`, `setpointMW` (signed,
+  + discharge / − charge), `freqResponse`; dynamics: `socMWh` (persistent),
+  `fcrMW`, `powerMW`. No `tech`, no offer, no `online` flag, and it never
+  enters merit dispatch — it self-schedules at its setpoint and the dispatch
+  sees only the *residual* demand (island load − storage net).
+- `JunctionNode` — nothing but id/name/position.
+
+**Behaviour is dispatched on `kind` everywhere.** The engine's island step,
+`balance()`, `restart()`, DC-flow injection assembly, history logging, the
+planning solver, serialization, and all five UI surfaces filter nodes through
+`isGenerator/isLoad/isStorage` and reach directly into the union's fields.
+Behaviours are therefore welded to unit types: only generators have inertia,
+FCR bands, AGC participation, emissions and market offers; only storage has
+SoC; only loads have demand. There is no way to express "a generator with a
+reservoir" (hydro dam) or "a source that follows a weather profile" without
+adding a fifth union member and re-plumbing every switch — which is exactly
+what this run replaces with composition.
+
+**Where each behaviour currently lives** (the seams the traits must cut along):
+
+| behaviour | dynamic mode (engine.ts) | planning mode (planning.ts) |
+|---|---|---|
+| merit dispatch | `clearIsland()` → `PricingScheme.clear` → `meritDispatch` over generators | same clearing path, once per calendar step |
+| base-point slew | generator `rampRateMWs` per 0.1 s substep | none (steps are long enough) |
+| primary FCR | lagged droop on gens (band-clamped) and storage (unclamped, `maxPowerMW`-based) | zeroed |
+| AGC | integrator per island, distributed to balancing-mode gens (fallback: FCR-enabled gens), pro-rata `committedMW`; storage never receives AGC but its `maxPowerMW` widens the integrator clamp | zeroed |
+| inertia / swing | `2·Σ H·committedMW` over online gens | n/a (nominal Hz) |
+| SoC integration | per 0.1 s substep, power clamped by rating and empty/full gates | per step, clamped by average-power energy limits |
+| emissions | not tracked | per step from `tech` via `emissionsRate` |
+| island energisation | any online generator | same |
+| protection | over/under-frequency trips gens; thermal trips lines | violations reported, no trips |
+
+**Serialization** is schema v1 (`gridsim-system`, decision 14): four node
+shapes mirroring the union, persistent state only. **Pricing** flows through
+the `PricingScheme` seam (decision 13) whose `ClearingContext.gens` is typed
+`GeneratorNode[]` — the seam survives the refactor but its contract must widen
+from "generators" to "market-participating units".
+
+Golden-master coverage at the start of the run: dynamic mode is pinned by
+snapshots (`tests/golden.test.ts`); planning mode has behavioural assertions
+(`tests/planning.test.ts`) but **no snapshot golden masters** — those are added
+first, before any refactoring (decision 18).
+
+## 18. Golden-master strategy for the trait refactor
+
+Planning mode had no snapshot coverage, so before touching any code this run
+added `tests/golden-planning.test.ts`: a scripted week (demand steps, storage
+cycling, carbon-price flip, scarcity, 30-min accounting), a constrained-feeder
+violation case, an islanding/reclose case, the planning→dynamic handoff, and —
+critically — a **hardcoded v1 system file** (`tests/fixtures.ts`) snapshotted
+through load → planning steps → dynamic handoff. That fixture string is never
+regenerated: it is the standing proof that Run-1 saves keep loading and
+behaving identically through every future schema migration.
+
+The refactor rule for all golden tests: test *code* may follow the data model
+(field paths moved from `g.committedMW` to `g.dispatch.committedMW`), the
+snapshot *files* may not change. Both snapshot files came through the refactor
+byte-identical, which is the non-breaking proof the brief demanded.
+
+## 19. The trait model (how the union became composition)
+
+**Decision: a `Unit` is `{id, kind, name, x, y, online}` plus OPTIONAL trait
+state objects — `dispatch`, `demand`, `storage`, `freq`, `emitting` (and, from
+half 2, `profile`, `inflow`). Trait presence IS state-object presence. A unit
+type (`kind`) is a named combination of traits in a registry
+(`unittypes.ts`) that provides factory defaults and display metadata; all
+behaviour keys off traits, none off `kind`.** Trait behaviours are pure
+functions in `traits.ts` (droop/band/lag, slew, SoC gates and integration,
+demand curve, inflow/spill), individually unit-tested in `tests/traits.test.ts`
+and orchestrated by the two step paths.
+
+Mapping choices that made the old behaviour expressible as traits with zero
+numeric drift:
+
+- **`'setpoint'` became a fifth dispatch mode.** The old battery never entered
+  merit dispatch; it self-scheduled a signed setpoint. That behaviour was
+  implicit in `StorageNode`; now it is explicit: `storage = storage-backed +
+  dispatchable(mode: setpoint) + frequency-responsive`. Setpoint units never
+  enter the stack and never receive AGC (exactly the old exclusion of storage
+  from both), while a *dam* — the same storage-backed + dispatchable traits in
+  `loadfollow` mode — does both. The old engine's "gens" loops are now "market
+  units" (dispatchable, non-setpoint); its "storage" loops are "setpoint
+  units".
+- **`maxPowerMW` folded into `dispatch.committedMW`.** One power-rating field
+  for every dispatchable unit instead of two names for the same concept.
+- **FCR bands became nullable.** Generators clamp droop into ±band; the old
+  storage droop was unclamped on the full rating. `fcrUpMW: null` = unbounded
+  reproduces that exactly, rather than inventing a magic large band.
+- **`inertiaH` lives on the frequency-responsive trait** (batteries carry 0),
+  and **`tech` lives on the emitting trait** — it is the unit's economic and
+  emissions identity (marginal cost, mix accounting, chart colour), which is
+  precisely what "emitting" means here. Units without the trait (batteries)
+  offer at `offerPrice ?? 0` and stay out of the generation mix, as before.
+- **Grid-forming is a unit-type property**, not a trait: only grid-forming
+  units energise an island, count for frequency protection, and get the
+  Online toggle. Generators (and later dams/farms) are grid-forming; batteries
+  are grid-following (decision 7 stands). This was the one behaviour the trait
+  set could not express — "storage + dispatchable + freq-responsive" describes
+  both a battery and a dam, but only one of them can hold an island — so it
+  belongs to the named combination, not the parts.
+- **AGC quirks preserved deliberately**: the integrator gain scales on market
+  capacity only, but its clamp range still widens with setpoint-unit ratings;
+  fallback AGC distribution goes to FCR-enabled market units. Both are lifted
+  verbatim so the dynamic goldens stay bit-identical.
+
+The pricing seam widened as forecast in decision 13: `ClearingContext.gens:
+GeneratorNode[]` became `units: Unit[]` plus an optional `capOf(u)` hook —
+the half-2 entry point for profile availability and reservoir energy caps —
+with default behaviour identical.
+
+## 20. Schema v2 (trait-based nodes) and the v1 migration
+
+`gridsim-system` bumped to version 2: a node is `{id, kind, name, x, y,
+online}` plus the persistent slice of each trait state it carries (dynamics
+are still never saved; SoC still is). `parseSystemFile` now walks the
+migration chain — v1 files pass through `migrateV1toV2` (generator →
+dispatch+freq+emitting, load → demand, storage → setpoint-dispatch+storage+
+freq with null bands, junction → bare) and load transparently; the app always
+re-saves at the current version. The migration is covered by direct
+shape assertions, a behavioural golden (fixture file → identical planning
+and dynamic numbers), and an end-to-end browser load of a v1 file.

@@ -1,15 +1,16 @@
-import { VOLL, type GeneratorNode } from './types';
+import type { TechType } from './tech';
+import { VOLL, type Unit } from './types';
 
 /**
- * Effective offer resolver: maps a generator to its offer price ($/MWh).
+ * Effective offer resolver: maps a market unit to its offer price ($/MWh).
  * The default uses the manual override directly (0 if unset); the engine
  * passes a resolver that falls back to tech-derived marginal cost.
  */
-export type OfferFn = (g: GeneratorNode) => number;
-const rawOffer: OfferFn = (g) => g.offerPrice ?? 0;
+export type OfferFn = (u: Unit) => number;
+const rawOffer: OfferFn = (u) => u.dispatch?.offerPrice ?? 0;
 
 export interface DispatchResult {
-  /** Base-point instruction per generator id (MW). */
+  /** Base-point instruction per unit id (MW). */
   targets: Map<string, number>;
   /** System marginal price for the island ($/MWh). */
   smp: number;
@@ -18,10 +19,11 @@ export interface DispatchResult {
 }
 
 /**
- * Merit-order clearing for one island.
+ * Merit-order clearing for one island, over the island's MARKET units (any
+ * unit with the dispatchable trait in a non-setpoint mode).
  *
- * demandMW is the residual energy demand the generators must meet: island load
- * plus storage charging minus storage discharging.
+ * demandMW is the residual energy demand the market must meet: island load
+ * plus setpoint-unit charging minus setpoint-unit discharging.
  *
  * Mode semantics:
  *  - fixed:      self-scheduled at committedMW, price-insensitive, never marginal.
@@ -31,44 +33,50 @@ export interface DispatchResult {
  *                FCR/AGC to absorb, which is deliberate.
  *  - balancing:  withheld from the energy market; base point 0, moves on AGC only.
  *
- * Generators with FCR enabled have their FCR-up band carved out of the
- * capacity offered for energy, so primary reserve headroom actually exists.
+ * Units with FCR enabled have their FCR-up band carved out of the capacity
+ * offered for energy, so primary reserve headroom actually exists.
+ *
+ * `capOf` optionally overrides the offered capacity per unit (profile-driven
+ * availability, storage energy limits); default is the full committedMW.
  */
 export function meritDispatch(
-  gens: GeneratorNode[],
+  units: Unit[],
   demandMW: number,
   offerOf: OfferFn = rawOffer,
+  capOf: (u: Unit) => number = (u) => u.dispatch?.committedMW ?? 0,
 ): DispatchResult {
   const targets = new Map<string, number>();
-  const online = gens.filter((g) => g.online);
-  for (const g of gens) targets.set(g.id, 0);
+  const online = units.filter((u) => u.online && u.dispatch);
+  for (const u of units) targets.set(u.id, 0);
 
   let residual = demandMW;
-  for (const g of online) {
-    if (g.mode === 'fixed') {
-      targets.set(g.id, g.committedMW);
-      residual -= g.committedMW;
+  for (const u of online) {
+    if (u.dispatch!.mode === 'fixed') {
+      const cap = capOf(u);
+      targets.set(u.id, cap);
+      residual -= cap;
     }
   }
 
-  const energyCap = (g: GeneratorNode) =>
-    Math.max(0, g.committedMW - (g.fcrEnabled ? g.fcrUpMW : 0));
+  const energyCap = (u: Unit) =>
+    Math.max(0, capOf(u) - (u.freq?.fcrEnabled ? (u.freq.fcrUpMW ?? 0) : 0));
 
   const stack = online
-    .filter((g) => g.mode === 'loadfollow' || g.mode === 'merchant')
+    .filter((u) => u.dispatch!.mode === 'loadfollow' || u.dispatch!.mode === 'merchant')
     .sort((a, b) => offerOf(a) - offerOf(b) || a.id.localeCompare(b.id));
 
   let smp = 0;
   let anyDispatched = false;
-  for (const g of stack) {
+  for (const u of stack) {
     if (residual <= 1e-9) break;
-    const cap = energyCap(g);
+    const cap = energyCap(u);
     if (cap <= 0) continue;
-    const take = g.mode === 'merchant' ? (residual >= cap ? cap : 0) : Math.min(cap, residual);
+    const take =
+      u.dispatch!.mode === 'merchant' ? (residual >= cap ? cap : 0) : Math.min(cap, residual);
     if (take > 0) {
-      targets.set(g.id, take);
+      targets.set(u.id, take);
       residual -= take;
-      smp = offerOf(g);
+      smp = offerOf(u);
       anyDispatched = true;
     }
   }
@@ -92,30 +100,38 @@ export function meritDispatch(
 export interface MeritSegment {
   genId: string;
   name: string;
-  tech: GeneratorNode['tech'];
+  tech: TechType | null;
   price: number;
   fromMW: number;
   toMW: number;
   dispatchedMW: number;
 }
 
-export function meritStack(gens: GeneratorNode[], offerOf: OfferFn = rawOffer): MeritSegment[] {
-  const online = gens
-    .filter((g) => g.online && g.mode !== 'balancing')
+export function meritStack(
+  units: Unit[],
+  offerOf: OfferFn = rawOffer,
+  capOf: (u: Unit) => number = (u) => u.dispatch?.committedMW ?? 0,
+): MeritSegment[] {
+  const online = units
+    .filter((u) => u.online && u.dispatch && u.dispatch.mode !== 'balancing' && u.dispatch.mode !== 'setpoint')
     .sort((a, b) => offerOf(a) - offerOf(b) || a.id.localeCompare(b.id));
   const segs: MeritSegment[] = [];
   let cum = 0;
-  for (const g of online) {
-    const cap = g.mode === 'fixed' ? g.committedMW : Math.max(0, g.committedMW - (g.fcrEnabled ? g.fcrUpMW : 0));
+  for (const u of online) {
+    const d = u.dispatch!;
+    const cap =
+      d.mode === 'fixed'
+        ? capOf(u)
+        : Math.max(0, capOf(u) - (u.freq?.fcrEnabled ? (u.freq.fcrUpMW ?? 0) : 0));
     if (cap <= 0) continue;
     segs.push({
-      genId: g.id,
-      name: g.name,
-      tech: g.tech,
-      price: g.mode === 'fixed' ? 0 : offerOf(g),
+      genId: u.id,
+      name: u.name,
+      tech: u.emitting?.tech ?? null,
+      price: d.mode === 'fixed' ? 0 : offerOf(u),
       fromMW: cum,
       toMW: cum + cap,
-      dispatchedMW: g.baseTargetMW,
+      dispatchedMW: d.baseTargetMW,
     });
     cum += cap;
   }

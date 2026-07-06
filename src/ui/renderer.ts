@@ -1,5 +1,6 @@
 import type { Engine } from '../sim/engine';
-import { isGenerator, isLoad, isStorage, type GridNode, type Line } from '../sim/types';
+import type { GridNode, Line } from '../sim/types';
+import { isGridForming, unitSpec } from '../sim/unittypes';
 import { AXIS, GRID, INK, INK2, MUTED, NODE_COLORS, PAGE, STATUS, loadingColor } from './theme';
 
 export const NODE_R = 17;
@@ -220,7 +221,8 @@ export class Renderer {
   private drawNode(ctx: CanvasRenderingContext2D, n: GridNode) {
     const sel = this.ui.selection?.type === 'node' && this.ui.selection.id === n.id;
     const hov = this.ui.hover?.type === 'node' && this.ui.hover.id === n.id;
-    const color = NODE_COLORS[n.kind];
+    const spec = unitSpec(n.kind);
+    const color = NODE_COLORS[n.kind] ?? NODE_COLORS.junction;
     const island = this.engine.islandOf(n.id);
     const dark = island ? !island.energised : true;
     const r = n.kind === 'junction' ? 8 : NODE_R;
@@ -244,10 +246,9 @@ export class Renderer {
     ctx.fillStyle = dark ? MUTED : INK;
     ctx.textAlign = 'center';
     ctx.textBaseline = 'middle';
-    if (n.kind !== 'junction') {
+    if (spec.glyph) {
       ctx.font = '600 13px system-ui, sans-serif';
-      const glyph = n.kind === 'generator' ? 'G' : n.kind === 'load' ? 'L' : 'S';
-      ctx.fillText(glyph, n.x, n.y + 0.5);
+      ctx.fillText(spec.glyph, n.x, n.y + 0.5);
     } else {
       ctx.beginPath();
       ctx.arc(n.x, n.y, 2.5, 0, Math.PI * 2);
@@ -255,8 +256,8 @@ export class Renderer {
       ctx.fill();
     }
 
-    // offline cross for tripped generators
-    if (isGenerator(n) && !n.online) {
+    // offline cross for tripped grid-forming units
+    if (isGridForming(n) && !n.online) {
       ctx.strokeStyle = STATUS.critical;
       ctx.lineWidth = 2.5;
       ctx.beginPath();
@@ -271,17 +272,25 @@ export class Renderer {
     ctx.fillText(n.name, n.x, n.y - r - 15);
     ctx.fillStyle = MUTED;
     let sub = '';
-    if (isGenerator(n)) sub = n.online ? `${n.outputMW.toFixed(0)} MW` : 'offline';
-    else if (isLoad(n)) sub = dark ? `${n.demandMW.toFixed(0)} MW unserved` : `${n.demandMW.toFixed(0)} MW`;
-    else if (isStorage(n)) sub = `${n.powerMW >= 0 ? '+' : ''}${n.powerMW.toFixed(0)} MW · ${((n.socMWh / n.capacityMWh) * 100).toFixed(0)}%`;
+    let subCritical = false;
+    if (n.dispatch && n.storage) {
+      const p = n.dispatch.outputMW;
+      sub = `${p >= 0 ? '+' : ''}${p.toFixed(0)} MW · ${((n.storage.socMWh / n.storage.capacityMWh) * 100).toFixed(0)}%`;
+      if (isGridForming(n) && !n.online) sub = 'offline';
+    } else if (n.dispatch) {
+      sub = n.online ? `${n.dispatch.outputMW.toFixed(0)} MW` : 'offline';
+    } else if (n.demand) {
+      sub = dark ? `${n.demand.demandMW.toFixed(0)} MW unserved` : `${n.demand.demandMW.toFixed(0)} MW`;
+      subCritical = dark;
+    }
     if (sub) {
-      if (isLoad(n) && dark) ctx.fillStyle = STATUS.critical;
+      if (subCritical) ctx.fillStyle = STATUS.critical;
       ctx.fillText(sub, n.x, n.y + r + 12);
     }
 
     // storage SoC arc
-    if (isStorage(n)) {
-      const socFrac = n.capacityMWh > 0 ? n.socMWh / n.capacityMWh : 0;
+    if (n.storage) {
+      const socFrac = n.storage.capacityMWh > 0 ? n.storage.socMWh / n.storage.capacityMWh : 0;
       ctx.beginPath();
       ctx.arc(n.x, n.y, r + 4.5, -Math.PI / 2, -Math.PI / 2 + socFrac * Math.PI * 2);
       ctx.strokeStyle = dark ? MUTED : NODE_COLORS.storage;

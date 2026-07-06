@@ -1,19 +1,25 @@
-// Versioned system serialization (schema v1).
+// Versioned system serialization (schema v2).
 //
 // ONE schema for the whole system: topology + unit configs + market params +
 // mode/horizon settings. Everything added in later runs must extend this
-// schema (bumping `version` and adding a migration in `deserializeSystem`),
+// schema (bumping `version` and adding a migration in `parseSystemFile`),
 // never invent a parallel format. Persistent state (storage SoC, unit online
 // flags, line trip status) is saved; transient dynamic state (frequency,
 // FCR/AGC components, base points, flows, histories) is NOT — a loaded system
 // re-initialises through the normal mode-entry handoff.
+//
+// v1 → v2 (trait refactor): nodes went from four fixed shapes to a unit-type
+// id plus per-trait config blocks. v1 files migrate losslessly: generator →
+// dispatch+freq+emitting, load → demand, storage → dispatch(setpoint)+
+// storage+freq, junction → no traits.
 
 import type { Engine, PlanningConfig, RunMode } from './engine';
 import type { MarketParams, TechType } from './tech';
-import type { DispatchMode, GridNode, Line } from './types';
-import { isGenerator, isLoad, isStorage } from './types';
+import type { DispatchMode, Line, Unit } from './types';
 
-export const SCHEMA_VERSION = 1;
+export const SCHEMA_VERSION = 2;
+
+// ------------------------------------------------------------------ v1 (legacy)
 
 export interface SystemFileV1 {
   schema: 'gridsim-system';
@@ -49,8 +55,50 @@ export interface LineV1 {
   reactance: number; limitMW: number; status: 'healthy' | 'tripped';
 }
 
-export function serializeSystem(engine: Engine, name = 'gridsim system'): SystemFileV1 {
-  const nodes: NodeV1[] = [...engine.nodes.values()].map(serializeNode);
+// ------------------------------------------------------------------ v2 (current)
+
+export interface SystemFileV2 {
+  schema: 'gridsim-system';
+  version: 2;
+  meta: { name: string; savedAt: string };
+  mode: RunMode;
+  planning: PlanningConfig;
+  market: MarketParams;
+  nodes: NodeV2[];
+  lines: LineV1[];
+}
+
+/** Persistent (non-transient) slice of each trait state. */
+export interface NodeV2 {
+  id: string;
+  kind: string;
+  name: string;
+  x: number;
+  y: number;
+  online: boolean;
+  dispatch?: {
+    mode: DispatchMode;
+    committedMW: number;
+    offerPrice: number | null;
+    rampRateMWs: number;
+    setpointMW: number;
+  };
+  demand?: { demandTargetMW: number; rampRateMWs: number; autoCurve: boolean };
+  storage?: { capacityMWh: number; socMWh: number };
+  freq?: {
+    fcrEnabled: boolean;
+    fcrUpMW: number | null;
+    fcrDownMW: number | null;
+    inertiaH: number;
+  };
+  emitting?: { tech: TechType };
+}
+
+/** The schema version the app writes and the engine loads. */
+export type SystemFile = SystemFileV2;
+
+export function serializeSystem(engine: Engine, name = 'gridsim system'): SystemFile {
+  const nodes: NodeV2[] = [...engine.nodes.values()].map(serializeNode);
   const lines: LineV1[] = [...engine.lines.values()].map((l) => ({
     id: l.id, from: l.from, to: l.to,
     reactance: l.reactance, limitMW: l.limitMW, status: l.status,
@@ -70,49 +118,113 @@ export function serializeSystem(engine: Engine, name = 'gridsim system'): System
   };
 }
 
-function serializeNode(n: GridNode): NodeV1 {
-  const base = { id: n.id, name: n.name, x: n.x, y: n.y };
-  if (isGenerator(n)) {
-    return {
-      ...base, kind: 'generator',
-      committedMW: n.committedMW, tech: n.tech, offerPrice: n.offerPrice,
-      mode: n.mode, rampRateMWs: n.rampRateMWs, inertiaH: n.inertiaH,
-      fcrEnabled: n.fcrEnabled, fcrUpMW: n.fcrUpMW, fcrDownMW: n.fcrDownMW,
-      online: n.online,
+function serializeNode(n: Unit): NodeV2 {
+  const out: NodeV2 = { id: n.id, kind: n.kind, name: n.name, x: n.x, y: n.y, online: n.online };
+  if (n.dispatch) {
+    out.dispatch = {
+      mode: n.dispatch.mode,
+      committedMW: n.dispatch.committedMW,
+      offerPrice: n.dispatch.offerPrice,
+      rampRateMWs: n.dispatch.rampRateMWs,
+      setpointMW: n.dispatch.setpointMW,
     };
   }
-  if (isLoad(n)) {
-    return {
-      ...base, kind: 'load',
-      demandTargetMW: n.demandTargetMW, rampRateMWs: n.rampRateMWs, autoCurve: n.autoCurve,
+  if (n.demand) {
+    out.demand = {
+      demandTargetMW: n.demand.demandTargetMW,
+      rampRateMWs: n.demand.rampRateMWs,
+      autoCurve: n.demand.autoCurve,
     };
   }
-  if (isStorage(n)) {
-    return {
-      ...base, kind: 'storage',
-      capacityMWh: n.capacityMWh, maxPowerMW: n.maxPowerMW,
-      setpointMW: n.setpointMW, freqResponse: n.freqResponse, socMWh: n.socMWh,
+  if (n.storage) {
+    out.storage = { capacityMWh: n.storage.capacityMWh, socMWh: n.storage.socMWh };
+  }
+  if (n.freq) {
+    out.freq = {
+      fcrEnabled: n.freq.fcrEnabled,
+      fcrUpMW: n.freq.fcrUpMW,
+      fcrDownMW: n.freq.fcrDownMW,
+      inertiaH: n.freq.inertiaH,
     };
   }
-  return { ...base, kind: 'junction' };
+  if (n.emitting) out.emitting = { tech: n.emitting.tech };
+  return out;
 }
 
-/** Parse + validate a system file. Throws with a readable message on bad input. */
-export function parseSystemFile(json: string): SystemFileV1 {
+// ------------------------------------------------------------------ parsing
+
+/**
+ * Parse + validate a system file of ANY supported schema version, migrating
+ * old versions up the vN → vN+1 chain. Throws with a readable message on bad
+ * input.
+ */
+export function parseSystemFile(json: string): SystemFile {
   let raw: unknown;
   try {
     raw = JSON.parse(json);
   } catch {
     throw new Error('Not valid JSON');
   }
-  const f = raw as Partial<SystemFileV1>;
+  const f = raw as { schema?: string; version?: number };
   if (f?.schema !== 'gridsim-system') throw new Error('Not a gridsim system file');
-  if (f.version !== SCHEMA_VERSION) {
-    // Future versions add migrations here (vN → vN+1 chain).
-    throw new Error(`Unsupported schema version ${f.version} (expected ${SCHEMA_VERSION})`);
+  let file = f as SystemFileV1 | SystemFileV2;
+  if (file.version === 1) file = migrateV1toV2(file);
+  if (file.version !== SCHEMA_VERSION) {
+    throw new Error(`Unsupported schema version ${(file as { version: number }).version} (expected ≤ ${SCHEMA_VERSION})`);
   }
-  if (!Array.isArray(f.nodes) || !Array.isArray(f.lines)) throw new Error('Malformed system file');
-  return f as SystemFileV1;
+  if (!Array.isArray(file.nodes) || !Array.isArray(file.lines)) throw new Error('Malformed system file');
+  return file;
+}
+
+/** v1 (Run 1's fixed unit shapes) → v2 (trait blocks). Lossless. */
+export function migrateV1toV2(f: SystemFileV1): SystemFileV2 {
+  const nodes: NodeV2[] = f.nodes.map((n) => {
+    const base = { id: n.id, name: n.name, x: n.x, y: n.y };
+    switch (n.kind) {
+      case 'generator':
+        return {
+          ...base, kind: 'generator', online: n.online,
+          dispatch: {
+            mode: n.mode, committedMW: n.committedMW, offerPrice: n.offerPrice,
+            rampRateMWs: n.rampRateMWs, setpointMW: 0,
+          },
+          freq: {
+            fcrEnabled: n.fcrEnabled, fcrUpMW: n.fcrUpMW, fcrDownMW: n.fcrDownMW,
+            inertiaH: n.inertiaH,
+          },
+          emitting: { tech: n.tech },
+        };
+      case 'load':
+        return {
+          ...base, kind: 'load', online: true,
+          demand: {
+            demandTargetMW: n.demandTargetMW, rampRateMWs: n.rampRateMWs, autoCurve: n.autoCurve,
+          },
+        };
+      case 'storage':
+        return {
+          ...base, kind: 'storage', online: true,
+          dispatch: {
+            mode: 'setpoint', committedMW: n.maxPowerMW, offerPrice: null,
+            rampRateMWs: 0, setpointMW: n.setpointMW,
+          },
+          storage: { capacityMWh: n.capacityMWh, socMWh: n.socMWh },
+          freq: { fcrEnabled: n.freqResponse, fcrUpMW: null, fcrDownMW: null, inertiaH: 0 },
+        };
+      case 'junction':
+        return { ...base, kind: 'junction', online: true };
+    }
+  });
+  return {
+    schema: 'gridsim-system',
+    version: 2,
+    meta: f.meta,
+    mode: f.mode,
+    planning: f.planning,
+    market: f.market,
+    nodes,
+    lines: f.lines,
+  };
 }
 
 /**
@@ -120,39 +232,31 @@ export function parseSystemFile(json: string): SystemFileV1 {
  * file's run mode through the normal handoff so all transient state is
  * consistently initialised.
  */
-export function loadSystem(engine: Engine, file: SystemFileV1) {
+export function loadSystem(engine: Engine, file: SystemFile) {
   engine.running = false;
   engine.replaceSystem(file);
 }
 
-/** Hydrate a NodeV1 into a full runtime GridNode (transients zeroed). */
-export function hydrateNode(s: NodeV1): GridNode {
-  switch (s.kind) {
-    case 'generator':
-      return {
-        id: s.id, kind: 'generator', name: s.name, x: s.x, y: s.y,
-        committedMW: s.committedMW, tech: s.tech, offerPrice: s.offerPrice,
-        mode: s.mode, rampRateMWs: s.rampRateMWs, inertiaH: s.inertiaH,
-        fcrEnabled: s.fcrEnabled, fcrUpMW: s.fcrUpMW, fcrDownMW: s.fcrDownMW,
-        online: s.online,
-        baseTargetMW: 0, baseMW: 0, fcrMW: 0, agcMW: 0, outputMW: 0,
-      };
-    case 'load':
-      return {
-        id: s.id, kind: 'load', name: s.name, x: s.x, y: s.y,
-        demandTargetMW: s.demandTargetMW, rampRateMWs: s.rampRateMWs, autoCurve: s.autoCurve,
-        demandMW: 0, servedMW: 0,
-      };
-    case 'storage':
-      return {
-        id: s.id, kind: 'storage', name: s.name, x: s.x, y: s.y,
-        capacityMWh: s.capacityMWh, maxPowerMW: s.maxPowerMW,
-        setpointMW: s.setpointMW, freqResponse: s.freqResponse,
-        socMWh: s.socMWh, fcrMW: 0, powerMW: 0,
-      };
-    case 'junction':
-      return { id: s.id, kind: 'junction', name: s.name, x: s.x, y: s.y };
+/** Hydrate a NodeV2 into a full runtime Unit (transients zeroed). */
+export function hydrateNode(s: NodeV2): Unit {
+  const u: Unit = { id: s.id, kind: s.kind, name: s.name, x: s.x, y: s.y, online: s.online };
+  if (s.dispatch) {
+    u.dispatch = {
+      ...s.dispatch,
+      baseTargetMW: 0, baseMW: 0, agcMW: 0, outputMW: 0,
+    };
   }
+  if (s.demand) {
+    u.demand = { ...s.demand, demandMW: 0, servedMW: 0 };
+  }
+  if (s.storage) {
+    u.storage = { ...s.storage };
+  }
+  if (s.freq) {
+    u.freq = { ...s.freq, fcrMW: 0 };
+  }
+  if (s.emitting) u.emitting = { ...s.emitting };
+  return u;
 }
 
 /** Hydrate a LineV1 into a runtime Line (transients zeroed). */

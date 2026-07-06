@@ -259,9 +259,9 @@ export class MeritChart {
     }
     this.titleEl.innerHTML = `Merit order — island ${esc(islandLabel(this.engine, isl.key))}${sub}`;
 
-    const gens = this.engine.islandGens(isl);
+    const gens = this.engine.islandMarketUnits(isl);
     const segs = meritStack(gens, this.engine.offerOf);
-    const demand = Math.max(0, isl.demandMW - this.engine.islandStorage(isl).reduce((s, st) => s + st.powerMW, 0));
+    const demand = Math.max(0, isl.demandMW - this.engine.islandSetpointUnits(isl).reduce((s, st) => s + st.dispatch.outputMW, 0));
     if (!segs.length) {
       ctx.fillStyle = MUTED;
       ctx.font = '12px system-ui, sans-serif';
@@ -310,7 +310,7 @@ export class MeritChart {
     // stack segments: filled steps with a 2px surface gap between them,
     // colored by technology (consistent with the generation-mix chart)
     for (const seg of segs) {
-      const color = TECH_COLORS[seg.tech];
+      const color = seg.tech ? TECH_COLORS[seg.tech] : MUTED;
       const x0 = xOf(seg.fromMW) + 1;
       const x1 = xOf(seg.toMW) - 1;
       const yTop = yOf(Math.max(seg.price, yMax * 0.015));

@@ -1,27 +1,35 @@
 import {
   AGC_KI,
-  DROOP,
   FCR_LAG_S,
   GEN_TRIP_HIGH_HZ,
   GEN_TRIP_LOW_HZ,
   LINE_OVERLOAD_TRIP_S,
   LOAD_DAMPING_PER_HZ,
   NOMINAL_HZ,
-  isGenerator,
-  isLoad,
-  isStorage,
-  type GeneratorNode,
-  type GridNode,
+  hasDemand,
+  hasStorage,
+  isMarketUnit,
+  isSetpointUnit,
   type IslandState,
   type Line,
-  type LoadNode,
   type NodeKind,
-  type StorageNode,
+  type Unit,
 } from './types';
 import { findIslands } from './network';
 import { solveDcFlow } from './dcflow';
 import { SmpPricing, effectiveOffer, type PricingScheme } from './pricing';
 import { defaultMarketParams, type MarketParams } from './tech';
+import {
+  clamp,
+  clampToBand,
+  demandTargetNow,
+  droopResponseMW,
+  integrateSocDynamic,
+  lagToward,
+  slewToward,
+  socGate,
+} from './traits';
+import { UNIT_TYPES, isGridForming, unitSpec } from './unittypes';
 import {
   DEFAULT_START_ISO,
   HORIZONS,
@@ -32,7 +40,7 @@ import {
   type StepMinutes,
 } from './calendar';
 import { planningFreq, solvePlanningStep, type PlanningStepRecord } from './planning';
-import { hydrateLine, hydrateNode, type SystemFileV1 } from './serialize';
+import { hydrateLine, hydrateNode, type SystemFile } from './serialize';
 
 export const DT = 0.1; // fixed physics step (s of sim time)
 const HISTORY_WINDOW_S = 180;
@@ -58,7 +66,7 @@ export interface PlanningConfig {
 }
 
 export class Engine {
-  nodes = new Map<string, GridNode>();
+  nodes = new Map<string, Unit>();
   lines = new Map<string, Line>();
   islands: IslandState[] = [];
   timeS = 0;
@@ -84,7 +92,7 @@ export class Engine {
   freqHistory = new Map<string, FreqSample[]>();
 
   private idCounter = 0;
-  private counters: Record<NodeKind, number> = { generator: 0, load: 0, storage: 0, junction: 0 };
+  private counters: Record<string, number> = {};
   private nodeFreq = new Map<string, number>(); // last island frequency seen at each node
   private agcIntegral = new Map<string, number>(); // keyed by island key
   private accumulator = 0;
@@ -93,60 +101,19 @@ export class Engine {
 
   // ---------------------------------------------------------------- topology
 
-  addNode(kind: NodeKind, x: number, y: number): GridNode {
+  addNode(kind: NodeKind, x: number, y: number): Unit {
+    const spec = UNIT_TYPES[kind] ?? UNIT_TYPES.junction;
     const id = `n${++this.idCounter}`;
-    const seq = ++this.counters[kind];
-    let node: GridNode;
-    switch (kind) {
-      case 'generator':
-        node = {
-          id, kind, x, y,
-          name: `Gen ${seq}`,
-          committedMW: 100,
-          tech: 'ccgt',
-          offerPrice: null, // offer at tech marginal cost unless overridden
-          mode: 'loadfollow',
-          rampRateMWs: 2,
-          inertiaH: 5,
-          fcrEnabled: true,
-          fcrUpMW: 10,
-          fcrDownMW: 10,
-          online: true,
-          baseTargetMW: 0,
-          baseMW: 0,
-          fcrMW: 0,
-          agcMW: 0,
-          outputMW: 0,
-        } satisfies GeneratorNode;
-        break;
-      case 'load':
-        node = {
-          id, kind, x, y,
-          name: `Load ${seq}`,
-          demandTargetMW: 80,
-          rampRateMWs: 2,
-          autoCurve: false,
-          demandMW: 0,
-          servedMW: 0,
-        } satisfies LoadNode;
-        break;
-      case 'storage':
-        node = {
-          id, kind, x, y,
-          name: `Storage ${seq}`,
-          capacityMWh: 50,
-          maxPowerMW: 40,
-          setpointMW: 0,
-          freqResponse: true,
-          socMWh: 25,
-          fcrMW: 0,
-          powerMW: 0,
-        } satisfies StorageNode;
-        break;
-      case 'junction':
-        node = { id, kind, x, y, name: `Bus ${seq}` };
-        break;
-    }
+    const seq = (this.counters[spec.id] = (this.counters[spec.id] ?? 0) + 1);
+    const node: Unit = {
+      id,
+      kind: spec.id,
+      x,
+      y,
+      name: `${spec.nameBase} ${seq}`,
+      online: true,
+      ...spec.create(),
+    };
     this.nodes.set(id, node);
     this.nodeFreq.set(id, NOMINAL_HZ);
     this.refreshStatics();
@@ -214,11 +181,11 @@ export class Engine {
   }
 
   /**
-   * Replace the whole system from a v1 system file: topology, configs,
+   * Replace the whole system from a system file: topology, configs,
    * market and mode/horizon settings. All transient state is discarded and
    * the file's run mode is re-entered through the normal handoff.
    */
-  replaceSystem(file: SystemFileV1) {
+  replaceSystem(file: SystemFile) {
     this.running = false;
     this.nodes.clear();
     this.lines.clear();
@@ -230,13 +197,13 @@ export class Engine {
     this.agcIntegral.clear();
     this.timeS = 0;
     this.accumulator = 0;
-    this.counters = { generator: 0, load: 0, storage: 0, junction: 0 };
+    this.counters = {};
     let maxId = 0;
     for (const sn of file.nodes) {
       const n = hydrateNode(sn);
       this.nodes.set(n.id, n);
       this.nodeFreq.set(n.id, NOMINAL_HZ);
-      this.counters[n.kind]++;
+      this.counters[n.kind] = (this.counters[n.kind] ?? 0) + 1;
       maxId = Math.max(maxId, idNum(n.id));
     }
     for (const sl of file.lines) {
@@ -262,24 +229,23 @@ export class Engine {
   /** One-shot solve: clear the market and jump the system to the balanced point. */
   balance() {
     for (const n of this.nodes.values()) {
-      if (isLoad(n)) n.demandMW = this.loadTargetNow(n);
+      if (hasDemand(n)) n.demand.demandMW = this.loadTargetNow(n);
     }
     this.recomputeIslands();
     for (const isl of this.islands) {
-      const gens = this.islandGens(isl);
+      const units = this.islandMarketUnits(isl);
       const demand = this.islandDemand(isl);
       const { targets } = this.clearIsland(isl, demand);
-      for (const g of gens) {
-        g.baseTargetMW = targets.get(g.id) ?? 0;
-        g.baseMW = g.baseTargetMW;
-        g.fcrMW = 0;
-        g.agcMW = 0;
+      for (const u of units) {
+        u.dispatch.baseTargetMW = targets.get(u.id) ?? 0;
+        u.dispatch.baseMW = u.dispatch.baseTargetMW;
+        u.dispatch.agcMW = 0;
       }
       this.agcIntegral.set(isl.key, 0);
       for (const id of isl.nodeIds) this.nodeFreq.set(id, NOMINAL_HZ);
     }
     for (const n of this.nodes.values()) {
-      if (isStorage(n)) n.fcrMW = 0;
+      if (n.freq) n.freq.fcrMW = 0;
     }
     this.step(0); // refresh outputs/flows/island stats without advancing time
   }
@@ -300,21 +266,20 @@ export class Engine {
     }
     for (const n of this.nodes.values()) {
       this.nodeFreq.set(n.id, NOMINAL_HZ);
-      if (isGenerator(n)) {
-        n.online = true;
-        n.baseTargetMW = 0;
-        n.baseMW = 0;
-        n.fcrMW = 0;
-        n.agcMW = 0;
-        n.outputMW = 0;
-      } else if (isLoad(n)) {
-        n.demandMW = 0;
-        n.servedMW = 0;
-      } else if (isStorage(n)) {
-        n.socMWh = n.capacityMWh / 2;
-        n.fcrMW = 0;
-        n.powerMW = 0;
+      n.online = true;
+      if (n.dispatch) {
+        n.dispatch.baseTargetMW = 0;
+        n.dispatch.baseMW = 0;
+        n.dispatch.agcMW = 0;
+        n.dispatch.outputMW = 0;
       }
+      if (n.freq) n.freq.fcrMW = 0;
+      if (n.demand) {
+        n.demand.demandMW = 0;
+        n.demand.servedMW = 0;
+      }
+      if (n.storage) n.storage.socMWh = n.storage.capacityMWh / 2;
+      if (n.inflow) n.inflow.spillMWh = 0;
     }
     this.resetPlanningRun();
     if (this.mode === 'planning') {
@@ -358,7 +323,7 @@ export class Engine {
   /**
    * Dual-mode handoff contract (see DECISIONS.md):
    * carries over — topology, all unit/line configuration, storage SoC,
-   * generator online flags, line trip status, market params.
+   * unit online flags, line trip status, market params.
    * resets — every sub-second transient (frequency, FCR/AGC components, AGC
    * integrators, histories, protection timers) and the mode's own clock.
    * Entering dynamic re-initialises at the market-cleared balanced point at
@@ -462,13 +427,12 @@ export class Engine {
   step(dt: number) {
     this.timeS += dt;
 
-    // 1. Loads slew toward their (possibly time-varying) targets.
+    // 1. Demand units slew toward their (possibly time-varying) targets.
     for (const n of this.nodes.values()) {
-      if (!isLoad(n)) continue;
+      if (!hasDemand(n)) continue;
       const target = this.loadTargetNow(n);
-      const maxStep = n.rampRateMWs * dt;
-      n.demandMW += clamp(target - n.demandMW, -maxStep, maxStep);
-      if (dt === 0) n.demandMW = target;
+      n.demand.demandMW = slewToward(n.demand.demandMW, target, n.demand.rampRateMWs, dt);
+      if (dt === 0) n.demand.demandMW = target;
     }
 
     this.recomputeIslands();
@@ -485,14 +449,17 @@ export class Engine {
   }
 
   private stepIsland(isl: IslandState, dt: number) {
-    const gens = this.islandGens(isl);
-    const stores = this.islandStorage(isl);
-    const loads = this.islandLoads(isl);
-    const online = gens.filter((g) => g.online);
+    const members = isl.nodeIds.map((id) => this.nodes.get(id)!);
+    const marketUnits = members.filter(isMarketUnit);
+    const setpointUnits = members.filter(isSetpointUnit);
+    const demandUnits = members.filter(hasDemand);
+    const onlineMarket = marketUnits.filter((u) => u.online);
+    const formingOnline = members.filter((u) => u.online && isGridForming(u));
 
-    isl.inertiaMWs = 2 * online.reduce((s, g) => s + g.inertiaH * g.committedMW, 0);
-    isl.energised = online.length > 0;
-    isl.demandMW = loads.reduce((s, l) => s + l.demandMW, 0);
+    isl.inertiaMWs =
+      2 * onlineMarket.reduce((s, u) => s + (u.freq?.inertiaH ?? 0) * u.dispatch.committedMW, 0);
+    isl.energised = formingOnline.length > 0;
+    isl.demandMW = demandUnits.reduce((s, d) => s + d.demand.demandMW, 0);
 
     if (!isl.energised) {
       // De-energised island: nothing runs, loads are unserved.
@@ -500,88 +467,110 @@ export class Engine {
       isl.smp = 0;
       isl.shortfallMW = isl.demandMW;
       isl.suppliedMW = 0;
-      for (const g of gens) {
-        g.baseTargetMW = 0; g.baseMW = 0; g.fcrMW = 0; g.agcMW = 0; g.outputMW = 0;
+      for (const u of members) {
+        if (u.dispatch) {
+          u.dispatch.baseTargetMW = 0;
+          u.dispatch.baseMW = 0;
+          u.dispatch.agcMW = 0;
+          u.dispatch.outputMW = 0;
+        }
+        if (u.freq) u.freq.fcrMW = 0;
+        if (u.demand) u.demand.servedMW = 0;
       }
-      for (const s of stores) { s.fcrMW = 0; s.powerMW = 0; }
-      for (const l of loads) l.servedMW = 0;
       for (const id of isl.nodeIds) this.nodeFreq.set(id, NaN);
       this.agcIntegral.set(isl.key, 0);
       return;
     }
 
-    for (const l of loads) l.servedMW = l.demandMW;
+    for (const d of demandUnits) d.demand.servedMW = d.demand.demandMW;
 
     // Island frequency carried on member nodes (inertia-weighted on merge).
-    let f = this.islandFreqFromNodes(isl, online);
+    let f = this.islandFreqFromNodes(isl, onlineMarket);
     const df = f - NOMINAL_HZ;
 
-    // 2. Storage: setpoint + frequency response, clamped by power and SoC.
-    for (const s of stores) {
-      if (s.freqResponse && this.fcrEnabled) {
-        const raw = (-df / (DROOP * NOMINAL_HZ)) * s.maxPowerMW;
-        s.fcrMW += dt > 0 ? ((raw - s.fcrMW) * dt) / FCR_LAG_S : 0;
-      } else {
-        s.fcrMW = 0;
+    // 2. Setpoint units (batteries): signed setpoint + frequency response,
+    //    clamped by power rating and SoC gates.
+    for (const u of setpointUnits) {
+      const d = u.dispatch;
+      if (u.freq && u.freq.fcrEnabled && this.fcrEnabled) {
+        const raw = clampToBand(droopResponseMW(df, d.committedMW), u.freq.fcrDownMW, u.freq.fcrUpMW);
+        u.freq.fcrMW = lagToward(u.freq.fcrMW, raw, dt, FCR_LAG_S);
+      } else if (u.freq) {
+        u.freq.fcrMW = 0;
       }
-      let p = clamp(s.setpointMW + s.fcrMW, -s.maxPowerMW, s.maxPowerMW);
-      if (s.socMWh <= 0 && p > 0) p = 0; // empty: can't discharge
-      if (s.socMWh >= s.capacityMWh && p < 0) p = 0; // full: can't charge
-      s.powerMW = p;
-      if (dt > 0) s.socMWh = clamp(s.socMWh - (p * dt) / 3600, 0, s.capacityMWh);
+      let p = clamp(d.setpointMW + (u.freq?.fcrMW ?? 0), -d.committedMW, d.committedMW);
+      if (u.storage) {
+        p = socGate(p, u.storage);
+        integrateSocDynamic(u.storage, p, dt);
+      }
+      d.baseTargetMW = d.setpointMW;
+      d.baseMW = d.setpointMW;
+      d.agcMW = 0;
+      d.outputMW = p;
     }
-    const storageNet = stores.reduce((s, st) => s + st.powerMW, 0);
+    const setpointNet = setpointUnits.reduce((s, u) => s + u.dispatch.outputMW, 0);
 
     // 3. Merit-order economic dispatch against residual demand.
-    const residualDemand = isl.demandMW - storageNet;
+    const residualDemand = isl.demandMW - setpointNet;
     const { targets, smp, shortfallMW } = this.clearIsland(isl, residualDemand);
     isl.smp = smp;
     isl.shortfallMW = shortfallMW;
-    for (const g of online) g.baseTargetMW = targets.get(g.id) ?? 0;
+    for (const u of onlineMarket) u.dispatch.baseTargetMW = targets.get(u.id) ?? 0;
 
-    // 4. Generator dynamics: base slews at ramp rate, FCR is lagged droop,
+    // 4. Market-unit dynamics: base slews at ramp rate, FCR is lagged droop,
     //    AGC integral distributes the restoration signal.
     let agcI = this.agcIntegral.get(isl.key) ?? 0;
     if (this.agcEnabled) {
-      const capBase = online.reduce((s, g) => s + g.committedMW, 0);
+      const capBase = onlineMarket.reduce((s, u) => s + u.dispatch.committedMW, 0);
       agcI += -df * AGC_KI * capBase * dt;
-      const regRange = 0.5 * capBase + stores.reduce((s, st) => s + st.maxPowerMW, 0);
+      const regRange =
+        0.5 * capBase + setpointUnits.reduce((s, u) => s + u.dispatch.committedMW, 0);
       agcI = clamp(agcI, -regRange, regRange);
     } else {
       agcI = 0;
     }
     this.agcIntegral.set(isl.key, agcI);
 
-    const agcPool = online.filter((g) => g.mode === 'balancing');
-    const agcUnits: GeneratorNode[] = agcPool.length
+    const agcPool = onlineMarket.filter((u) => u.dispatch.mode === 'balancing');
+    const agcUnits: Unit[] = agcPool.length
       ? agcPool
-      : online.filter((g) => g.fcrEnabled);
-    const agcCapSum = agcUnits.reduce((s, g) => s + g.committedMW, 0);
+      : onlineMarket.filter((u) => u.freq?.fcrEnabled);
+    const agcCapSum = agcUnits.reduce((s, u) => s + u.dispatch!.committedMW, 0);
 
-    for (const g of gens) {
-      if (!g.online) {
-        g.baseMW = 0; g.fcrMW = 0; g.agcMW = 0; g.outputMW = 0;
+    for (const u of marketUnits) {
+      const d = u.dispatch;
+      if (!u.online) {
+        d.baseMW = 0;
+        d.agcMW = 0;
+        d.outputMW = 0;
+        if (u.freq) u.freq.fcrMW = 0;
         continue;
       }
-      const maxStep = g.rampRateMWs * dt;
-      g.baseMW += clamp(g.baseTargetMW - g.baseMW, -maxStep, maxStep);
+      d.baseMW = slewToward(d.baseMW, d.baseTargetMW, d.rampRateMWs, dt);
 
-      if (g.fcrEnabled && this.fcrEnabled) {
-        const raw = clamp((-df / (DROOP * NOMINAL_HZ)) * g.committedMW, -g.fcrDownMW, g.fcrUpMW);
-        g.fcrMW += dt > 0 ? ((raw - g.fcrMW) * dt) / FCR_LAG_S : 0;
-      } else {
-        g.fcrMW = 0;
+      if (u.freq && u.freq.fcrEnabled && this.fcrEnabled) {
+        const raw = clampToBand(droopResponseMW(df, d.committedMW), u.freq.fcrDownMW, u.freq.fcrUpMW);
+        u.freq.fcrMW = lagToward(u.freq.fcrMW, raw, dt, FCR_LAG_S);
+      } else if (u.freq) {
+        u.freq.fcrMW = 0;
       }
 
-      g.agcMW = this.agcEnabled && agcCapSum > 0 && agcUnits.includes(g)
-        ? agcI * (g.committedMW / agcCapSum)
-        : 0;
+      d.agcMW =
+        this.agcEnabled && agcCapSum > 0 && agcUnits.includes(u)
+          ? agcI * (d.committedMW / agcCapSum)
+          : 0;
 
-      g.outputMW = clamp(g.baseMW + g.fcrMW + g.agcMW, 0, g.committedMW);
+      let out = clamp(d.baseMW + (u.freq?.fcrMW ?? 0) + d.agcMW, 0, d.committedMW);
+      // Storage-backed market units (hydro dams) cannot generate from empty.
+      if (u.storage) {
+        out = socGate(out, u.storage);
+        integrateSocDynamic(u.storage, out, dt);
+      }
+      d.outputMW = out;
     }
 
     // 5. Aggregate swing: frequency integrates the residual imbalance.
-    const supply = online.reduce((s, g) => s + g.outputMW, 0) + storageNet;
+    const supply = onlineMarket.reduce((s, u) => s + u.dispatch.outputMW, 0) + setpointNet;
     isl.suppliedMW = supply;
     const damping = LOAD_DAMPING_PER_HZ * isl.demandMW * df;
     const imbalance = supply - isl.demandMW - damping;
@@ -591,9 +580,9 @@ export class Engine {
     isl.freqHz = f;
     for (const id of isl.nodeIds) this.nodeFreq.set(id, f);
 
-    // Over/under-frequency generator protection.
+    // Over/under-frequency protection on grid-forming units.
     if (f < GEN_TRIP_LOW_HZ || f > GEN_TRIP_HIGH_HZ) {
-      for (const g of online) {
+      for (const g of formingOnline) {
         g.online = false;
         this.events.push({
           t: this.timeS,
@@ -611,14 +600,9 @@ export class Engine {
       const slack = new Map<string, number>();
       for (const id of isl.nodeIds) {
         const n = this.nodes.get(id)!;
-        let p = 0;
-        if (isGenerator(n)) {
-          p = n.outputMW;
-          slack.set(id, n.online ? n.inertiaH * n.committedMW : 0);
-        } else if (isLoad(n)) {
-          p = -n.servedMW;
-        } else if (isStorage(n)) {
-          p = n.powerMW;
+        const p = (n.dispatch?.outputMW ?? 0) - (n.demand?.servedMW ?? 0);
+        if (isMarketUnit(n) && n.freq) {
+          slack.set(id, n.online ? n.freq.inertiaH * n.dispatch.committedMW : 0);
         }
         inj.set(id, p);
       }
@@ -653,21 +637,26 @@ export class Engine {
   // ------------------------------------------------------------------ helpers
 
   /** Effective offer for a unit under current market params ($/MWh). */
-  offerOf = (g: GeneratorNode): number => effectiveOffer(g, this.market);
+  offerOf = (u: Unit): number => effectiveOffer(u, this.market);
+
+  /** Offered capacity in dynamic mode: rating × last-known profile factor. */
+  private dynamicCapOf = (u: Unit): number =>
+    (u.dispatch?.committedMW ?? 0) * (u.profile?.factor ?? 1);
 
   /** Clear one island's energy market through the pricing scheme. */
   private clearIsland(isl: IslandState, demandMW: number) {
     const demandByNode = new Map<string, number>();
-    for (const l of this.islandLoads(isl)) {
-      demandByNode.set(l.id, (demandByNode.get(l.id) ?? 0) + l.demandMW);
+    for (const d of this.islandDemandUnits(isl)) {
+      demandByNode.set(d.id, (demandByNode.get(d.id) ?? 0) + d.demand.demandMW);
     }
     const res = this.pricing.clear({
-      gens: this.islandGens(isl),
+      units: this.islandMarketUnits(isl),
       demandMW,
       nodeIds: isl.nodeIds,
       demandByNode,
       lines: [...this.lines.values()],
       market: this.market,
+      capOf: this.dynamicCapOf,
     });
     return { targets: res.targets, smp: res.prices.systemPrice, shortfallMW: res.shortfallMW };
   }
@@ -700,16 +689,16 @@ export class Engine {
     this.recomputeIslands();
   }
 
-  private islandFreqFromNodes(isl: IslandState, online: GeneratorNode[]): number {
+  private islandFreqFromNodes(isl: IslandState, onlineMarket: (Unit & { dispatch: NonNullable<Unit['dispatch']> })[]): number {
     // Inertia-weighted average of the members' previous island frequency:
     // on a merge the heavier island dominates; on a split both halves
     // inherit the parent's frequency.
     let wSum = 0;
     let fSum = 0;
-    for (const g of online) {
-      const f = this.nodeFreq.get(g.id);
+    for (const u of onlineMarket) {
+      const f = this.nodeFreq.get(u.id);
       if (f !== undefined && Number.isFinite(f)) {
-        const w = g.inertiaH * g.committedMW;
+        const w = (u.freq?.inertiaH ?? 0) * u.dispatch.committedMW;
         wSum += w;
         fSum += f * w;
       }
@@ -722,27 +711,26 @@ export class Engine {
     return NOMINAL_HZ;
   }
 
-  private loadTargetNow(l: LoadNode): number {
-    if (!l.autoCurve) return l.demandTargetMW;
-    const t = this.timeS;
-    const wobble =
-      0.25 * Math.sin((2 * Math.PI * t) / 120) + 0.08 * Math.sin((2 * Math.PI * t) / 37 + 1.3);
-    return Math.max(0, l.demandTargetMW * (1 + wobble));
+  private loadTargetNow(l: Unit & { demand: NonNullable<Unit['demand']> }): number {
+    return demandTargetNow(l.demand, this.timeS);
   }
 
-  islandGens(isl: IslandState): GeneratorNode[] {
-    return isl.nodeIds.map((id) => this.nodes.get(id)!).filter(isGenerator);
+  /** Market units (dispatchable, non-setpoint) in an island — the old "gens". */
+  islandMarketUnits(isl: IslandState) {
+    return isl.nodeIds.map((id) => this.nodes.get(id)!).filter(isMarketUnit);
   }
-  islandLoads(isl: IslandState): LoadNode[] {
-    return isl.nodeIds.map((id) => this.nodes.get(id)!).filter(isLoad);
+  /** Setpoint (self-scheduled) units in an island — the old "storage". */
+  islandSetpointUnits(isl: IslandState) {
+    return isl.nodeIds.map((id) => this.nodes.get(id)!).filter(isSetpointUnit);
   }
-  islandStorage(isl: IslandState): StorageNode[] {
-    return isl.nodeIds.map((id) => this.nodes.get(id)!).filter(isStorage);
+  /** Demand-trait units in an island — the old "loads". */
+  islandDemandUnits(isl: IslandState) {
+    return isl.nodeIds.map((id) => this.nodes.get(id)!).filter(hasDemand);
   }
   islandDemand(isl: IslandState): number {
     return (
-      this.islandLoads(isl).reduce((s, l) => s + l.demandMW, 0) -
-      this.islandStorage(isl).reduce((s, st) => s + st.powerMW, 0)
+      this.islandDemandUnits(isl).reduce((s, d) => s + d.demand.demandMW, 0) -
+      this.islandSetpointUnits(isl).reduce((s, u) => s + u.dispatch.outputMW, 0)
     );
   }
   islandOf(nodeId: string): IslandState | undefined {
@@ -770,6 +758,7 @@ export class Engine {
 
     if (this.timeS - this.lastLogT >= LOG_INTERVAL_S && this.log.length < LOG_MAX_SAMPLES) {
       this.lastLogT = this.timeS;
+      const all = [...this.nodes.values()];
       this.log.push({
         t: round3(this.timeS),
         islands: this.islands.map((i) => ({
@@ -780,15 +769,16 @@ export class Engine {
           suppliedMW: round3(i.suppliedMW),
           shortfallMW: round3(i.shortfallMW),
         })),
-        generators: [...this.nodes.values()].filter(isGenerator).map((g) => ({
-          id: g.id, name: g.name, online: g.online,
-          baseMW: round3(g.baseMW), fcrMW: round3(g.fcrMW), agcMW: round3(g.agcMW), outputMW: round3(g.outputMW),
+        generators: all.filter(isMarketUnit).map((u) => ({
+          id: u.id, name: u.name, online: u.online,
+          baseMW: round3(u.dispatch.baseMW), fcrMW: round3(u.freq?.fcrMW ?? 0),
+          agcMW: round3(u.dispatch.agcMW), outputMW: round3(u.dispatch.outputMW),
         })),
-        storage: [...this.nodes.values()].filter(isStorage).map((s) => ({
-          id: s.id, name: s.name, powerMW: round3(s.powerMW), socMWh: round3(s.socMWh),
+        storage: all.filter((u) => isSetpointUnit(u) && hasStorage(u)).map((u) => ({
+          id: u.id, name: u.name, powerMW: round3(u.dispatch!.outputMW), socMWh: round3(u.storage!.socMWh),
         })),
-        loads: [...this.nodes.values()].filter(isLoad).map((l) => ({
-          id: l.id, name: l.name, demandMW: round3(l.demandMW), servedMW: round3(l.servedMW),
+        loads: all.filter(hasDemand).map((u) => ({
+          id: u.id, name: u.name, demandMW: round3(u.demand.demandMW), servedMW: round3(u.demand.servedMW),
         })),
         lines: [...this.lines.values()].map((l) => ({
           id: l.id, status: l.status, flowMW: round3(l.flowMW), limitMW: l.limitMW,
@@ -815,9 +805,6 @@ export class Engine {
   }
 }
 
-function clamp(x: number, lo: number, hi: number): number {
-  return Math.min(hi, Math.max(lo, x));
-}
 function idNum(id: string): number {
   const m = id.match(/\d+/);
   return m ? parseInt(m[0], 10) : 0;
@@ -825,3 +812,5 @@ function idNum(id: string): number {
 function round3(x: number): number {
   return Math.round(x * 1000) / 1000;
 }
+
+export { unitSpec };

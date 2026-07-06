@@ -3,7 +3,7 @@ import { findIslands } from '../src/sim/network';
 import type { GridNode, Line } from '../src/sim/types';
 
 function node(id: string): GridNode {
-  return { id, kind: 'junction', name: id, x: 0, y: 0 };
+  return { id, kind: 'junction', name: id, x: 0, y: 0, online: true };
 }
 function line(id: string, from: string, to: string, status: 'healthy' | 'tripped' = 'healthy'): Line {
   return { id, from, to, reactance: 0.1, limitMW: 100, status, flowMW: 0, overloadS: 0 };

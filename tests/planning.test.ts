@@ -4,7 +4,8 @@ import { Engine } from '../src/sim/engine';
 import { solvePlanningStep } from '../src/sim/planning';
 import { SmpPricing, effectiveOffer } from '../src/sim/pricing';
 import { defaultMarketParams, marginalCost } from '../src/sim/tech';
-import { VOLL, type GeneratorNode, type LoadNode, type StorageNode } from '../src/sim/types';
+import { VOLL } from '../src/sim/types';
+import { addGen, addLoad, addStorage } from './units';
 
 // ------------------------------------------------------------------ calendar
 
@@ -58,11 +59,11 @@ describe('technology marginal costs', () => {
 
   it('manual offer overrides tech economics; null falls back', () => {
     const e = new Engine();
-    const g = e.addNode('generator', 0, 0) as GeneratorNode;
-    g.tech = 'coal';
-    g.offerPrice = null;
+    const g = addGen(e, 0, 0);
+    g.emitting.tech = 'coal';
+    g.dispatch.offerPrice = null;
     expect(effectiveOffer(g, market)).toBeCloseTo(34);
-    g.offerPrice = 12;
+    g.dispatch.offerPrice = 12;
     expect(effectiveOffer(g, market)).toBe(12);
   });
 });
@@ -71,27 +72,27 @@ describe('technology marginal costs', () => {
 
 function buildSystem() {
   const e = new Engine();
-  const nuke = e.addNode('generator', 0, 0) as GeneratorNode;
+  const nuke = addGen(e, 0, 0);
   nuke.name = 'Nuke';
-  nuke.tech = 'nuclear';
-  nuke.offerPrice = null;
-  nuke.committedMW = 100;
-  nuke.fcrEnabled = false;
-  const coal = e.addNode('generator', 0, 100) as GeneratorNode;
+  nuke.emitting.tech = 'nuclear';
+  nuke.dispatch.offerPrice = null;
+  nuke.dispatch.committedMW = 100;
+  nuke.freq.fcrEnabled = false;
+  const coal = addGen(e, 0, 100);
   coal.name = 'Coal';
-  coal.tech = 'coal';
-  coal.offerPrice = null;
-  coal.committedMW = 100;
-  coal.fcrEnabled = false;
-  const gas = e.addNode('generator', 0, 200) as GeneratorNode;
+  coal.emitting.tech = 'coal';
+  coal.dispatch.offerPrice = null;
+  coal.dispatch.committedMW = 100;
+  coal.freq.fcrEnabled = false;
+  const gas = addGen(e, 0, 200);
   gas.name = 'CCGT';
-  gas.tech = 'ccgt';
-  gas.offerPrice = null;
-  gas.committedMW = 100;
-  gas.fcrEnabled = false;
+  gas.emitting.tech = 'ccgt';
+  gas.dispatch.offerPrice = null;
+  gas.dispatch.committedMW = 100;
+  gas.freq.fcrEnabled = false;
   const j = e.addNode('junction', 100, 100);
-  const load = e.addNode('load', 200, 100) as LoadNode;
-  load.demandTargetMW = 150;
+  const load = addLoad(e, 200, 100);
+  load.demand.demandTargetMW = 150;
   for (const g of [nuke, coal, gas]) e.addLine(g.id, j.id)!.limitMW = 300;
   e.addLine(j.id, load.id)!.limitMW = 500;
   return { e, nuke, coal, gas, load };
@@ -107,9 +108,9 @@ describe('planning-mode dispatch clearing', () => {
     const { e, nuke, coal, gas } = buildSystem();
     const rec = stepOnce(e);
     // 150 MW: nuclear (≈$9.35) full, coal (≈$34) marginal at 50, CCGT off.
-    expect(nuke.outputMW).toBeCloseTo(100);
-    expect(coal.outputMW).toBeCloseTo(50);
-    expect(gas.outputMW).toBeCloseTo(0);
+    expect(nuke.dispatch.outputMW).toBeCloseTo(100);
+    expect(coal.dispatch.outputMW).toBeCloseTo(50);
+    expect(gas.dispatch.outputMW).toBeCloseTo(0);
     expect(rec.islands[0].price).toBeCloseTo(34);
     expect(rec.islands[0].unservedMW).toBeCloseTo(0);
   });
@@ -118,8 +119,8 @@ describe('planning-mode dispatch clearing', () => {
     const { e, coal, gas } = buildSystem();
     e.market.carbonPricePerT = 100; // coal 124 vs ccgt 102.2
     stepOnce(e);
-    expect(gas.outputMW).toBeCloseTo(50);
-    expect(coal.outputMW).toBeCloseTo(0);
+    expect(gas.dispatch.outputMW).toBeCloseTo(50);
+    expect(coal.dispatch.outputMW).toBeCloseTo(0);
   });
 
   it('tracks emissions and carbon intensity per step', () => {
@@ -143,11 +144,11 @@ describe('planning-mode dispatch clearing', () => {
 
   it('prices scarcity at VOLL and records unserved energy', () => {
     const { e, load } = buildSystem();
-    load.demandTargetMW = 400; // stack is 300 MW
+    load.demand.demandTargetMW = 400; // stack is 300 MW
     const rec = stepOnce(e);
     expect(rec.islands[0].price).toBe(VOLL);
     expect(rec.unservedMWh).toBeCloseTo(100);
-    expect(load.servedMW).toBeCloseTo(300);
+    expect(load.demand.servedMW).toBeCloseTo(300);
   });
 
   it('solves DC flow and flags overloads without tripping', () => {
@@ -162,34 +163,34 @@ describe('planning-mode dispatch clearing', () => {
 
   it('integrates storage SoC over the step with energy limits', () => {
     const e = new Engine();
-    const g = e.addNode('generator', 0, 0) as GeneratorNode;
-    g.tech = 'coal';
-    g.offerPrice = null;
-    g.committedMW = 200;
-    g.fcrEnabled = false;
-    const st = e.addNode('storage', 50, 0) as StorageNode;
-    st.capacityMWh = 100;
-    st.socMWh = 30;
-    st.maxPowerMW = 50;
-    st.setpointMW = 50; // wants to discharge 50 MW for an hour = 50 MWh > 30 stored
-    const load = e.addNode('load', 100, 0) as LoadNode;
-    load.demandTargetMW = 100;
+    const g = addGen(e, 0, 0);
+    g.emitting.tech = 'coal';
+    g.dispatch.offerPrice = null;
+    g.dispatch.committedMW = 200;
+    g.freq.fcrEnabled = false;
+    const st = addStorage(e, 50, 0);
+    st.storage.capacityMWh = 100;
+    st.storage.socMWh = 30;
+    st.dispatch.committedMW = 50;
+    st.dispatch.setpointMW = 50; // wants to discharge 50 MW for an hour = 50 MWh > 30 stored
+    const load = addLoad(e, 100, 0);
+    load.demand.demandTargetMW = 100;
     e.addLine(g.id, st.id)!.limitMW = 300;
     e.addLine(st.id, load.id)!.limitMW = 300;
     stepOnce(e);
-    expect(st.powerMW).toBeCloseTo(30); // limited to average power soc/h
-    expect(st.socMWh).toBeCloseTo(0);
-    expect(g.outputMW).toBeCloseTo(70); // residual demand
+    expect(st.dispatch.outputMW).toBeCloseTo(30); // limited to average power soc/h
+    expect(st.storage.socMWh).toBeCloseTo(0);
+    expect(g.dispatch.outputMW).toBeCloseTo(70); // residual demand
   });
 
   it('leaves a de-energised island dark with unserved demand', () => {
     const e = new Engine();
-    const load = e.addNode('load', 0, 0) as LoadNode;
-    load.demandTargetMW = 80;
+    const load = addLoad(e, 0, 0);
+    load.demand.demandTargetMW = 80;
     const rec = stepOnce(e);
     expect(rec.islands[0].energised).toBe(false);
     expect(rec.unservedMWh).toBeCloseTo(80);
-    expect(load.servedMW).toBe(0);
+    expect(load.demand.servedMW).toBe(0);
   });
 });
 
@@ -216,7 +217,7 @@ describe('engine planning mode & handoff', () => {
     const { e, load } = buildSystem();
     e.setMode('planning');
     const p0 = e.planningHistory[0].islands[0].price;
-    load.demandTargetMW = 90; // nuclear alone covers it now... but marginal is nuclear
+    load.demand.demandTargetMW = 90; // nuclear alone covers it now... but marginal is nuclear
     e.stepPlanning();
     const p1 = e.planningHistory[1].islands[0].price;
     expect(p0).toBeCloseTo(34);
@@ -240,25 +241,25 @@ describe('engine planning mode & handoff', () => {
 
   it('carries storage SoC across the mode switch', () => {
     const e = new Engine();
-    const g = e.addNode('generator', 0, 0) as GeneratorNode;
-    g.tech = 'hydro';
-    g.offerPrice = null;
-    g.committedMW = 200;
-    const st = e.addNode('storage', 50, 0) as StorageNode;
-    st.capacityMWh = 100;
-    st.socMWh = 80;
-    st.maxPowerMW = 20;
-    st.setpointMW = 20;
-    const load = e.addNode('load', 100, 0) as LoadNode;
-    load.demandTargetMW = 100;
+    const g = addGen(e, 0, 0);
+    g.emitting.tech = 'hydro';
+    g.dispatch.offerPrice = null;
+    g.dispatch.committedMW = 200;
+    const st = addStorage(e, 50, 0);
+    st.storage.capacityMWh = 100;
+    st.storage.socMWh = 80;
+    st.dispatch.committedMW = 20;
+    st.dispatch.setpointMW = 20;
+    const load = addLoad(e, 100, 0);
+    load.demand.demandTargetMW = 100;
     e.addLine(g.id, st.id);
     e.addLine(st.id, load.id);
     e.setMode('planning');
     e.stepPlanning();
     e.stepPlanning(); // three hours discharged at 20 MW (incl. entry step)
-    expect(st.socMWh).toBeCloseTo(20);
+    expect(st.storage.socMWh).toBeCloseTo(20);
     e.setMode('dynamic');
-    expect(st.socMWh).toBeCloseTo(20); // SoC persists through the handoff
-    expect(st.fcrMW).toBe(0); // transients reset
+    expect(st.storage.socMWh).toBeCloseTo(20); // SoC persists through the handoff
+    expect(st.freq.fcrMW).toBe(0); // transients reset
   });
 });

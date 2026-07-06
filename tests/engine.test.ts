@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { DT, Engine } from '../src/sim/engine';
-import { NOMINAL_HZ, isGenerator, type GeneratorNode, type LoadNode, type StorageNode } from '../src/sim/types';
+import { NOMINAL_HZ, isMarketUnit } from '../src/sim/types';
+import { addGen, addLoad, addStorage } from './units';
 
 function run(e: Engine, seconds: number) {
   const steps = Math.round(seconds / DT);
@@ -12,14 +13,14 @@ describe('swing dynamics', () => {
     const e = new Engine();
     e.fcrEnabled = false;
     e.agcEnabled = false;
-    const g = e.addNode('generator', 0, 0) as GeneratorNode;
-    g.mode = 'fixed';
-    g.committedMW = 50;
-    g.inertiaH = 5;
-    g.fcrEnabled = false;
-    const l = e.addNode('load', 1, 0) as LoadNode;
-    l.demandTargetMW = 60;
-    l.rampRateMWs = 1e6;
+    const g = addGen(e, 0, 0);
+    g.dispatch.mode = 'fixed';
+    g.dispatch.committedMW = 50;
+    g.freq.inertiaH = 5;
+    g.freq.fcrEnabled = false;
+    const l = addLoad(e, 1, 0);
+    l.demand.demandTargetMW = 60;
+    l.demand.rampRateMWs = 1e6;
     e.addLine(g.id, l.id);
     e.balance(); // gen at 50, load at 60 -> 10 MW deficit
     const f0 = e.islands[0].freqHz;
@@ -31,12 +32,12 @@ describe('swing dynamics', () => {
 
   it('holds exactly 50 Hz when balanced', () => {
     const e = new Engine();
-    const g = e.addNode('generator', 0, 0) as GeneratorNode;
-    g.mode = 'fixed';
-    g.committedMW = 80;
-    const l = e.addNode('load', 1, 0) as LoadNode;
-    l.demandTargetMW = 80;
-    l.rampRateMWs = 1e6;
+    const g = addGen(e, 0, 0);
+    g.dispatch.mode = 'fixed';
+    g.dispatch.committedMW = 80;
+    const l = addLoad(e, 1, 0);
+    l.demand.demandTargetMW = 80;
+    l.demand.rampRateMWs = 1e6;
     e.addLine(g.id, l.id);
     e.balance();
     run(e, 20);
@@ -49,15 +50,15 @@ describe('FCR primary response', () => {
     const e = new Engine();
     e.agcEnabled = false;
     // 100 MW machine offering 80 (20 reserved for FCR); 90 MW load.
-    const g = e.addNode('generator', 0, 0) as GeneratorNode;
-    g.committedMW = 100;
-    g.fcrEnabled = true;
-    g.fcrUpMW = 20;
-    g.fcrDownMW = 20;
-    g.rampRateMWs = 1e6;
-    const l = e.addNode('load', 1, 0) as LoadNode;
-    l.demandTargetMW = 90;
-    l.rampRateMWs = 1e6;
+    const g = addGen(e, 0, 0);
+    g.dispatch.committedMW = 100;
+    g.freq.fcrEnabled = true;
+    g.freq.fcrUpMW = 20;
+    g.freq.fcrDownMW = 20;
+    g.dispatch.rampRateMWs = 1e6;
+    const l = addLoad(e, 1, 0);
+    l.demand.demandTargetMW = 90;
+    l.demand.rampRateMWs = 1e6;
     e.addLine(g.id, l.id);
     e.balance();
     run(e, 90);
@@ -66,47 +67,46 @@ describe('FCR primary response', () => {
     const f = e.islands[0].freqHz;
     expect(f).toBeGreaterThan(49.7);
     expect(f).toBeLessThan(49.9);
-    expect(g.baseMW).toBeCloseTo(80, 1);
-    expect(g.fcrMW).toBeGreaterThan(9);
-    expect(g.outputMW).toBeCloseTo(g.baseMW + g.fcrMW + g.agcMW, 6);
+    expect(g.dispatch.baseMW).toBeCloseTo(80, 1);
+    expect(g.freq.fcrMW).toBeGreaterThan(9);
+    expect(g.dispatch.outputMW).toBeCloseTo(g.dispatch.baseMW + g.freq.fcrMW + g.dispatch.agcMW, 6);
   });
 
   it('respects the FCR band clamp', () => {
     const e = new Engine();
     e.agcEnabled = false;
-    const g = e.addNode('generator', 0, 0) as GeneratorNode;
-    g.committedMW = 100;
-    g.fcrEnabled = true;
-    g.fcrUpMW = 5; // tiny band, cannot cover the 10 MW deficit
-    g.fcrDownMW = 5;
-    g.rampRateMWs = 1e6;
-    const l = e.addNode('load', 1, 0) as LoadNode;
-    l.demandTargetMW = 100; // offer cap is 95 -> 5 MW uncoverable
-    l.rampRateMWs = 1e6;
+    const g = addGen(e, 0, 0);
+    g.dispatch.committedMW = 100;
+    g.freq.fcrEnabled = true;
+    g.freq.fcrUpMW = 5; // tiny band, cannot cover the 10 MW deficit
+    g.freq.fcrDownMW = 5;
+    g.dispatch.rampRateMWs = 1e6;
+    const l = addLoad(e, 1, 0);
+    l.demand.demandTargetMW = 100; // offer cap is 95 -> 5 MW uncoverable
+    l.demand.rampRateMWs = 1e6;
     e.addLine(g.id, l.id);
     e.balance();
     run(e, 30);
-    expect(g.fcrMW).toBeLessThanOrEqual(5.001);
+    expect(g.freq.fcrMW).toBeLessThanOrEqual(5.001);
   });
 });
 
 describe('AGC secondary restoration', () => {
   it('restores frequency to 50 Hz after a disturbance', () => {
     const e = new Engine();
-    const g = e.addNode('generator', 0, 0) as GeneratorNode;
-    g.committedMW = 100;
-    g.mode = 'fixed';
-    g.committedMW = 85;
-    g.fcrEnabled = true;
-    g.fcrUpMW = 0; // fixed at ceiling: only FCR-down
-    g.fcrDownMW = 20;
-    const bal = e.addNode('generator', 2, 0) as GeneratorNode;
-    bal.mode = 'balancing';
-    bal.committedMW = 50;
-    bal.fcrEnabled = false;
-    const l = e.addNode('load', 1, 0) as LoadNode;
-    l.demandTargetMW = 95; // 10 MW deficit vs the fixed unit
-    l.rampRateMWs = 1e6;
+    const g = addGen(e, 0, 0);
+    g.dispatch.mode = 'fixed';
+    g.dispatch.committedMW = 85;
+    g.freq.fcrEnabled = true;
+    g.freq.fcrUpMW = 0; // fixed at ceiling: only FCR-down
+    g.freq.fcrDownMW = 20;
+    const bal = addGen(e, 2, 0);
+    bal.dispatch.mode = 'balancing';
+    bal.dispatch.committedMW = 50;
+    bal.freq.fcrEnabled = false;
+    const l = addLoad(e, 1, 0);
+    l.demand.demandTargetMW = 95; // 10 MW deficit vs the fixed unit
+    l.demand.rampRateMWs = 1e6;
     e.addLine(g.id, l.id);
     e.addLine(bal.id, l.id);
     e.balance();
@@ -114,28 +114,28 @@ describe('AGC secondary restoration', () => {
     const f = e.islands[0].freqHz;
     expect(Math.abs(f - 50)).toBeLessThan(0.05);
     // The balancing unit's AGC component carries the deficit.
-    expect(bal.agcMW).toBeGreaterThan(8);
-    expect(bal.outputMW).toBeGreaterThan(8);
+    expect(bal.dispatch.agcMW).toBeGreaterThan(8);
+    expect(bal.dispatch.outputMW).toBeGreaterThan(8);
   });
 });
 
 describe('islanding', () => {
   it('splits into separate frequencies when the tie line trips', () => {
     const e = new Engine();
-    const g1 = e.addNode('generator', 0, 0) as GeneratorNode;
-    g1.mode = 'fixed';
-    g1.committedMW = 85; // +5 MW surplus on its side after the split
-    g1.fcrEnabled = false;
-    const l1 = e.addNode('load', 1, 0) as LoadNode;
-    l1.demandTargetMW = 80;
-    l1.rampRateMWs = 1e6;
-    const g2 = e.addNode('generator', 4, 0) as GeneratorNode;
-    g2.mode = 'fixed';
-    g2.committedMW = 55; // -5 MW deficit on its side
-    g2.fcrEnabled = false;
-    const l2 = e.addNode('load', 5, 0) as LoadNode;
-    l2.demandTargetMW = 60;
-    l2.rampRateMWs = 1e6;
+    const g1 = addGen(e, 0, 0);
+    g1.dispatch.mode = 'fixed';
+    g1.dispatch.committedMW = 85; // +5 MW surplus on its side after the split
+    g1.freq.fcrEnabled = false;
+    const l1 = addLoad(e, 1, 0);
+    l1.demand.demandTargetMW = 80;
+    l1.demand.rampRateMWs = 1e6;
+    const g2 = addGen(e, 4, 0);
+    g2.dispatch.mode = 'fixed';
+    g2.dispatch.committedMW = 55; // -5 MW deficit on its side
+    g2.freq.fcrEnabled = false;
+    const l2 = addLoad(e, 5, 0);
+    l2.demand.demandTargetMW = 60;
+    l2.demand.rampRateMWs = 1e6;
     e.fcrEnabled = false;
     e.agcEnabled = false;
     e.addLine(g1.id, l1.id);
@@ -155,24 +155,24 @@ describe('islanding', () => {
 
   it('marks an island with no generator as de-energised', () => {
     const e = new Engine();
-    const l = e.addNode('load', 0, 0) as LoadNode;
-    l.demandTargetMW = 50;
+    const l = addLoad(e, 0, 0);
+    l.demand.demandTargetMW = 50;
     e.step(DT);
     expect(e.islands[0].energised).toBe(false);
     expect(Number.isNaN(e.islands[0].freqHz)).toBe(true);
-    expect(l.servedMW).toBe(0);
+    expect(l.demand.servedMW).toBe(0);
   });
 });
 
 describe('protection', () => {
   it('trips a line on sustained thermal overload', () => {
     const e = new Engine();
-    const g = e.addNode('generator', 0, 0) as GeneratorNode;
-    g.mode = 'fixed';
-    g.committedMW = 100;
-    const l = e.addNode('load', 1, 0) as LoadNode;
-    l.demandTargetMW = 100;
-    l.rampRateMWs = 1e6;
+    const g = addGen(e, 0, 0);
+    g.dispatch.mode = 'fixed';
+    g.dispatch.committedMW = 100;
+    const l = addLoad(e, 1, 0);
+    l.demand.demandTargetMW = 100;
+    l.demand.rampRateMWs = 1e6;
     const line = e.addLine(g.id, l.id)!;
     line.limitMW = 60; // 100 MW flow >> 60 MW limit
     e.balance();
@@ -185,13 +185,13 @@ describe('protection', () => {
     const e = new Engine();
     e.fcrEnabled = false;
     e.agcEnabled = false;
-    const g = e.addNode('generator', 0, 0) as GeneratorNode;
-    g.mode = 'fixed';
-    g.committedMW = 20;
-    g.inertiaH = 2;
-    const l = e.addNode('load', 1, 0) as LoadNode;
-    l.demandTargetMW = 100; // massive deficit -> frequency collapse
-    l.rampRateMWs = 1e6;
+    const g = addGen(e, 0, 0);
+    g.dispatch.mode = 'fixed';
+    g.dispatch.committedMW = 20;
+    g.freq.inertiaH = 2;
+    const l = addLoad(e, 1, 0);
+    l.demand.demandTargetMW = 100; // massive deficit -> frequency collapse
+    l.demand.rampRateMWs = 1e6;
     e.addLine(g.id, l.id);
     e.balance();
     run(e, 60);
@@ -205,45 +205,45 @@ describe('storage', () => {
     const e = new Engine();
     e.fcrEnabled = false;
     e.agcEnabled = false;
-    const g = e.addNode('generator', 0, 0) as GeneratorNode;
-    g.committedMW = 200;
-    g.rampRateMWs = 1e6;
-    g.fcrEnabled = false;
-    const s = e.addNode('storage', 1, 0) as StorageNode;
-    s.capacityMWh = 10;
-    s.socMWh = 1;
-    s.maxPowerMW = 60;
-    s.setpointMW = 60; // discharge hard
-    s.freqResponse = false;
-    const l = e.addNode('load', 2, 0) as LoadNode;
-    l.demandTargetMW = 100;
-    l.rampRateMWs = 1e6;
+    const g = addGen(e, 0, 0);
+    g.dispatch.committedMW = 200;
+    g.dispatch.rampRateMWs = 1e6;
+    g.freq.fcrEnabled = false;
+    const s = addStorage(e, 1, 0);
+    s.storage.capacityMWh = 10;
+    s.storage.socMWh = 1;
+    s.dispatch.committedMW = 60;
+    s.dispatch.setpointMW = 60; // discharge hard
+    s.freq.fcrEnabled = false;
+    const l = addLoad(e, 2, 0);
+    l.demand.demandTargetMW = 100;
+    l.demand.rampRateMWs = 1e6;
     e.addLine(g.id, s.id);
     e.addLine(s.id, l.id);
     e.balance();
     run(e, 30);
     // 60 MW for 30 s = 0.5 MWh drawn from the 1 MWh stored.
-    expect(s.socMWh).toBeCloseTo(0.5, 1);
+    expect(s.storage.socMWh).toBeCloseTo(0.5, 1);
     run(e, 40); // empties after ~60s total, then output forced to 0
-    expect(s.socMWh).toBeCloseTo(0, 3);
-    expect(s.powerMW).toBe(0);
+    expect(s.storage.socMWh).toBeCloseTo(0, 3);
+    expect(s.dispatch.outputMW).toBe(0);
   });
 
   it('supports the definition-of-done scenario end to end', () => {
     const e = new Engine();
     // Big flexible unit, small fixed infeed, storage, junction hub, one load.
-    const g1 = e.addNode('generator', 0, 0) as GeneratorNode;
-    g1.committedMW = 200;
-    g1.offerPrice = 25;
-    const g2 = e.addNode('generator', 0, 2) as GeneratorNode;
-    g2.mode = 'fixed';
-    g2.committedMW = 40;
-    g2.offerPrice = 55;
-    const st = e.addNode('storage', 2, 2) as StorageNode;
+    const g1 = addGen(e, 0, 0);
+    g1.dispatch.committedMW = 200;
+    g1.dispatch.offerPrice = 25;
+    const g2 = addGen(e, 0, 2);
+    g2.dispatch.mode = 'fixed';
+    g2.dispatch.committedMW = 40;
+    g2.dispatch.offerPrice = 55;
+    const st = addStorage(e, 2, 2);
     const j = e.addNode('junction', 1, 1);
-    const ld = e.addNode('load', 2, 0) as LoadNode;
-    ld.demandTargetMW = 150;
-    ld.rampRateMWs = 1e6;
+    const ld = addLoad(e, 2, 0);
+    ld.demand.demandTargetMW = 150;
+    ld.demand.rampRateMWs = 1e6;
     const feedG1 = e.addLine(g1.id, j.id)!;
     const feedG2 = e.addLine(g2.id, j.id)!;
     const feedSt = e.addLine(st.id, j.id)!;
@@ -255,7 +255,7 @@ describe('storage', () => {
     expect(e.islands[0].smp).toBe(25); // g1 partially dispatched -> marginal
 
     // Marginal unit re-offers: SMP follows its price without redispatch.
-    g1.offerPrice = 35;
+    g1.dispatch.offerPrice = 35;
     run(e, 5);
     expect(e.islands[0].smp).toBe(35);
 
@@ -270,7 +270,7 @@ describe('storage', () => {
     const recovered = e.islands.find((i) => i.nodeIds.includes(ld.id))!;
     expect(Math.abs(recovered.freqHz - NOMINAL_HZ)).toBeLessThan(0.1);
     // The surviving generator picked up the lost infeed.
-    const g1after = [...e.nodes.values()].filter(isGenerator).find((gg) => gg.id === g1.id)!;
-    expect(g1after.outputMW).toBeGreaterThan(140);
+    const g1after = [...e.nodes.values()].filter(isMarketUnit).find((gg) => gg.id === g1.id)!;
+    expect(g1after.dispatch.outputMW).toBeGreaterThan(140);
   });
 });

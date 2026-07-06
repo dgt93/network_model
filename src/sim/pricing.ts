@@ -2,8 +2,8 @@
 //
 // Both run modes clear each island's energy market through a PricingScheme.
 // The contract deliberately does NOT assume one system-wide price:
-//  - the scheme receives the island's network (nodes + lines), not just the
-//    generator list, so a nodal scheme can solve a constrained dispatch;
+//  - the scheme receives the island's network (units + lines), not just the
+//    market-unit list, so a nodal scheme can solve a constrained dispatch;
 //  - the result returns prices per node (PriceSet.priceAt), with systemPrice
 //    only as a representative scalar for legacy displays.
 // SmpPricing is the only scheme today: unconstrained merit-order clearing with
@@ -13,12 +13,12 @@
 import { meritDispatch, type OfferFn } from './dispatch';
 import type { MarketParams } from './tech';
 import { marginalCost } from './tech';
-import type { GeneratorNode, Line } from './types';
+import type { Line, Unit } from './types';
 
 export interface ClearingContext {
-  /** All generators in the island (online filtering is the scheme's job). */
-  gens: GeneratorNode[];
-  /** Residual demand the generators must meet (load − net storage), MW. */
+  /** All market units in the island (online filtering is the scheme's job). */
+  units: Unit[];
+  /** Residual demand the market units must meet (load − net setpoint units), MW. */
   demandMW: number;
   /** Island membership, for nodal schemes and per-node price reporting. */
   nodeIds: string[];
@@ -27,6 +27,12 @@ export interface ClearingContext {
   /** Network lines (a nodal scheme needs limits/reactances). */
   lines: Line[];
   market: MarketParams;
+  /**
+   * Effective offered capacity per unit (MW) this clearing: committedMW
+   * reduced by profile availability and storage energy limits. Optional —
+   * default is the full committedMW.
+   */
+  capOf?: (u: Unit) => number;
 }
 
 export interface PriceSet {
@@ -38,7 +44,7 @@ export interface PriceSet {
 }
 
 export interface ClearingResult {
-  /** Base-point instruction per generator id (MW). */
+  /** Base-point instruction per unit id (MW). */
   targets: Map<string, number>;
   prices: PriceSet;
   /** Demand the offer stack could not cover (MW). */
@@ -50,9 +56,9 @@ export interface PricingScheme {
   clear(ctx: ClearingContext): ClearingResult;
 }
 
-/** Effective offer: manual override if set, else tech marginal cost. */
-export function effectiveOffer(g: GeneratorNode, market: MarketParams): number {
-  return g.offerPrice ?? marginalCost(g.tech, market);
+/** Effective offer: manual override if set, else tech marginal cost (0 for tech-less units). */
+export function effectiveOffer(u: Unit, market: MarketParams): number {
+  return u.dispatch?.offerPrice ?? (u.emitting ? marginalCost(u.emitting.tech, market) : 0);
 }
 
 /** Single system-price scheme: unconstrained merit order, uniform price. */
@@ -60,8 +66,8 @@ export class SmpPricing implements PricingScheme {
   readonly id = 'smp';
 
   clear(ctx: ClearingContext): ClearingResult {
-    const offerOf: OfferFn = (g) => effectiveOffer(g, ctx.market);
-    const { targets, smp, shortfallMW } = meritDispatch(ctx.gens, ctx.demandMW, offerOf);
+    const offerOf: OfferFn = (u) => effectiveOffer(u, ctx.market);
+    const { targets, smp, shortfallMW } = meritDispatch(ctx.units, ctx.demandMW, offerOf, ctx.capOf);
     return {
       targets,
       shortfallMW,

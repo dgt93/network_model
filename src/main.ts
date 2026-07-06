@@ -221,31 +221,31 @@ function pumpToasts() {
 
 function buildStarterScene() {
   const g1 = engine.addNode('generator', -240, -80);
-  if (g1.kind === 'generator') {
+  if (g1.dispatch && g1.freq && g1.emitting) {
     g1.name = 'Coal 1';
-    g1.tech = 'coal';
-    g1.offerPrice = null; // offer at coal marginal cost
-    g1.committedMW = 200;
-    g1.inertiaH = 6;
-    g1.rampRateMWs = 2;
-    g1.fcrUpMW = 15;
-    g1.fcrDownMW = 15;
+    g1.emitting.tech = 'coal';
+    g1.dispatch.offerPrice = null; // offer at coal marginal cost
+    g1.dispatch.committedMW = 200;
+    g1.freq.inertiaH = 6;
+    g1.dispatch.rampRateMWs = 2;
+    g1.freq.fcrUpMW = 15;
+    g1.freq.fcrDownMW = 15;
   }
   const g2 = engine.addNode('generator', -240, 120);
-  if (g2.kind === 'generator') {
+  if (g2.dispatch && g2.emitting) {
     g2.name = 'Gas Peaker';
-    g2.tech = 'ocgt';
-    g2.offerPrice = null; // offer at OCGT marginal cost
-    g2.committedMW = 80;
-    g2.rampRateMWs = 5;
+    g2.emitting.tech = 'ocgt';
+    g2.dispatch.offerPrice = null; // offer at OCGT marginal cost
+    g2.dispatch.committedMW = 80;
+    g2.dispatch.rampRateMWs = 5;
   }
   const st = engine.addNode('storage', 0, 180);
   const j = engine.addNode('junction', 0, 20);
   const ld = engine.addNode('load', 240, 20);
-  if (ld.kind === 'load') {
+  if (ld.demand) {
     ld.name = 'City';
-    ld.demandTargetMW = 180;
-    ld.rampRateMWs = 3;
+    ld.demand.demandTargetMW = 180;
+    ld.demand.rampRateMWs = 3;
   }
   for (const [a, b] of [
     [g1.id, j.id],

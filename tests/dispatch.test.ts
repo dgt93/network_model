@@ -1,29 +1,44 @@
 import { describe, expect, it } from 'vitest';
 import { meritDispatch } from '../src/sim/dispatch';
-import { VOLL, type DispatchMode, type GeneratorNode } from '../src/sim/types';
+import { VOLL, type DispatchMode, type Unit } from '../src/sim/types';
 
 let seq = 0;
-function gen(opts: Partial<GeneratorNode> & { committedMW: number; offerPrice: number }): GeneratorNode {
+interface GenOpts {
+  committedMW: number;
+  offerPrice: number;
+  mode?: DispatchMode;
+  online?: boolean;
+  fcrEnabled?: boolean;
+  fcrUpMW?: number;
+  fcrDownMW?: number;
+}
+function gen(opts: GenOpts): Unit {
   return {
     id: `g${++seq}`,
     kind: 'generator',
     name: `G${seq}`,
     x: 0,
     y: 0,
-    tech: 'ccgt',
-    mode: 'loadfollow' as DispatchMode,
-    rampRateMWs: 5,
-    inertiaH: 5,
-    fcrEnabled: false,
-    fcrUpMW: 0,
-    fcrDownMW: 0,
-    online: true,
-    baseTargetMW: 0,
-    baseMW: 0,
-    fcrMW: 0,
-    agcMW: 0,
-    outputMW: 0,
-    ...opts,
+    online: opts.online ?? true,
+    dispatch: {
+      mode: opts.mode ?? 'loadfollow',
+      committedMW: opts.committedMW,
+      offerPrice: opts.offerPrice,
+      rampRateMWs: 5,
+      setpointMW: 0,
+      baseTargetMW: 0,
+      baseMW: 0,
+      agcMW: 0,
+      outputMW: 0,
+    },
+    freq: {
+      fcrEnabled: opts.fcrEnabled ?? false,
+      fcrUpMW: opts.fcrUpMW ?? 0,
+      fcrDownMW: opts.fcrDownMW ?? 0,
+      inertiaH: 5,
+      fcrMW: 0,
+    },
+    emitting: { tech: 'ccgt' },
   };
 }
 
@@ -98,5 +113,13 @@ describe('meritDispatch', () => {
     expect(r.targets.get(dead.id)).toBeCloseTo(0);
     expect(r.targets.get(alive.id)).toBeCloseTo(60);
     expect(r.smp).toBe(50);
+  });
+
+  it('caps offered capacity through the capOf hook (profile availability)', () => {
+    const g = gen({ committedMW: 100, offerPrice: 20 });
+    const r = meritDispatch([g], 90, undefined, () => 40);
+    expect(r.targets.get(g.id)).toBeCloseTo(40);
+    expect(r.shortfallMW).toBeCloseTo(50);
+    expect(r.smp).toBe(VOLL);
   });
 });

@@ -1,6 +1,7 @@
 import type { Engine } from '../sim/engine';
 import { TECH_SPECS, TECH_TYPES, emissionsRate, type TechType } from '../sim/tech';
-import { isGenerator, isLoad, isStorage, type DispatchMode, type GridNode, type Line } from '../sim/types';
+import { isGridForming, unitSpec } from '../sim/unittypes';
+import type { DispatchMode, Line, Unit } from '../sim/types';
 import { NODE_COLORS } from './theme';
 import type { UiState } from './renderer';
 
@@ -8,6 +9,10 @@ import type { UiState } from './renderer';
  * Properties panel: rebuilt when the selection changes; numeric inputs write
  * straight into the live engine objects so edits apply while the sim runs.
  * Read-only live values are refreshed in place each animation frame.
+ *
+ * Sections are built PER TRAIT, so composed units (a dam = inflow + storage +
+ * dispatchable + frequency-responsive) get exactly the controls their traits
+ * carry — nothing is keyed off the unit type except cosmetics.
  */
 export class PropsPanel {
   onTopologyChange: () => void = () => {};
@@ -48,71 +53,128 @@ export class PropsPanel {
     }
   }
 
-  private buildNode(n: GridNode) {
-    this.title(n.name, NODE_COLORS[n.kind], n.kind);
+  private buildNode(n: Unit) {
+    const spec = unitSpec(n.kind);
+    const traitBadge = spec.traits.length ? spec.traits.join(' + ') : 'network node';
+    this.title(n.name, NODE_COLORS[n.kind] ?? NODE_COLORS.junction, traitBadge);
     this.textRow('Name', n.name, (v) => {
       n.name = v || n.name;
     });
 
-    if (isGenerator(n)) {
-      this.numRow('Committed MW', n.committedMW, 0, 10000, 5, (v) => (n.committedMW = v));
-      this.selectRow<TechType>(
-        'Technology',
-        n.tech,
-        TECH_TYPES.map((t) => [t, TECH_SPECS[t].label] as [TechType, string]),
-        (v) => {
-          n.tech = v;
-          n.inertiaH = TECH_SPECS[v].defaultInertiaH;
-          n.rampRateMWs = TECH_SPECS[v].defaultRampMWs;
-          this.builtFor = null; // rebuild: inertia/ramp/offers changed
-          this.refresh();
-        },
-      );
-      this.checkRow('Manual offer override', n.offerPrice !== null, (v) => {
-        n.offerPrice = v ? Math.round(this.engine.offerOf(n)) : null;
+    const d = n.dispatch;
+    const isSetpoint = d?.mode === 'setpoint';
+
+    // --- dispatchable (market) ---
+    if (d && !isSetpoint) {
+      this.numRow('Committed MW', d.committedMW, 0, 10000, 5, (v) => (d.committedMW = v));
+      if (n.emitting) {
+        const em = n.emitting;
+        this.selectRow<TechType>(
+          'Technology',
+          em.tech,
+          TECH_TYPES.map((t) => [t, TECH_SPECS[t].label] as [TechType, string]),
+          (v) => {
+            em.tech = v;
+            if (n.freq) n.freq.inertiaH = TECH_SPECS[v].defaultInertiaH;
+            d.rampRateMWs = TECH_SPECS[v].defaultRampMWs;
+            this.builtFor = null; // rebuild: inertia/ramp/offers changed
+            this.refresh();
+          },
+        );
+      }
+      this.checkRow('Manual offer override', d.offerPrice !== null, (v) => {
+        d.offerPrice = v ? Math.round(this.engine.offerOf(n)) : null;
         this.builtFor = null;
         this.refresh();
       });
-      if (n.offerPrice !== null) {
-        this.numRow('Offer price $/MWh', n.offerPrice, 0, 3000, 1, (v) => (n.offerPrice = v));
+      if (d.offerPrice !== null) {
+        this.numRow('Offer price $/MWh', d.offerPrice, 0, 3000, 1, (v) => (d.offerPrice = v));
       }
-      this.liveRow(n.offerPrice !== null ? 'Offer (manual)' : 'Offer (marginal cost)', 'gen-offer');
-      this.selectRow<DispatchMode>(
-        'Dispatch mode',
-        n.mode,
-        [
-          ['loadfollow', 'Load-Follow'],
-          ['fixed', 'Fixed'],
-          ['merchant', 'Merchant'],
-          ['balancing', 'Balancing'],
-        ],
-        (v) => (n.mode = v),
-      );
-      this.numRow('Ramp rate MW/s', n.rampRateMWs, 0.1, 1000, 0.5, (v) => (n.rampRateMWs = v));
-      this.numRow('Inertia H (s)', n.inertiaH, 0, 20, 0.5, (v) => (n.inertiaH = v));
-      this.checkRow('FCR enabled', n.fcrEnabled, (v) => (n.fcrEnabled = v));
-      this.numRow('FCR-up band MW', n.fcrUpMW, 0, 1000, 1, (v) => (n.fcrUpMW = v));
-      this.numRow('FCR-down band MW', n.fcrDownMW, 0, 1000, 1, (v) => (n.fcrDownMW = v));
-      this.checkRow('Online', n.online, (v) => (n.online = v));
-      this.liveRow('Output', 'gen-out');
-      this.liveRow('= base + FCR + AGC', 'gen-split');
-    } else if (isLoad(n)) {
-      this.numRow('Demand target MW', n.demandTargetMW, 0, 10000, 5, (v) => (n.demandTargetMW = v));
-      this.numRow('Ramp rate MW/s', n.rampRateMWs, 0.1, 1000, 0.5, (v) => (n.rampRateMWs = v));
-      this.checkRow('Auto demand curve', n.autoCurve, (v) => (n.autoCurve = v));
+      this.liveRow(d.offerPrice !== null ? 'Offer (manual)' : 'Offer (marginal cost)', 'gen-offer');
+      const modes: [DispatchMode, string][] = [
+        ['loadfollow', 'Load-Follow'],
+        ['fixed', 'Fixed'],
+        ['merchant', 'Merchant'],
+        ['balancing', 'Balancing'],
+      ];
+      if (n.storage) modes.push(['setpoint', 'Setpoint (manual)']);
+      this.selectRow<DispatchMode>('Dispatch mode', d.mode, modes, (v) => {
+        d.mode = v;
+        this.builtFor = null; // setpoint mode swaps the control set
+        this.refresh();
+      });
+      this.numRow('Ramp rate MW/s', d.rampRateMWs, 0.1, 1000, 0.5, (v) => (d.rampRateMWs = v));
+    }
+
+    // --- dispatchable (setpoint / self-scheduled) ---
+    if (d && isSetpoint) {
+      this.numRow('Max power MW', d.committedMW, 0, 5000, 5, (v) => (d.committedMW = v));
+      this.numRow('Setpoint MW (− = charge)', d.setpointMW, -5000, 5000, 5, (v) => (d.setpointMW = v));
+      if (n.storage && unitSpec(n.kind).traits.includes('dispatchable') && n.kind !== 'storage') {
+        // Composed units can go back to market dispatch; plain batteries stay manual.
+        this.selectRow<DispatchMode>(
+          'Dispatch mode',
+          d.mode,
+          [
+            ['setpoint', 'Setpoint (manual)'],
+            ['loadfollow', 'Load-Follow'],
+            ['fixed', 'Fixed'],
+            ['merchant', 'Merchant'],
+            ['balancing', 'Balancing'],
+          ],
+          (v) => {
+            d.mode = v;
+            this.builtFor = null;
+            this.refresh();
+          },
+        );
+      }
+    }
+
+    // --- demand ---
+    if (n.demand) {
+      const dm = n.demand;
+      this.numRow('Demand target MW', dm.demandTargetMW, 0, 10000, 5, (v) => (dm.demandTargetMW = v));
+      this.numRow('Ramp rate MW/s', dm.rampRateMWs, 0.1, 1000, 0.5, (v) => (dm.rampRateMWs = v));
+      this.checkRow('Auto demand curve', dm.autoCurve, (v) => (dm.autoCurve = v));
       this.liveRow('Actual demand', 'load-act');
       this.liveRow('Served', 'load-srv');
-    } else if (isStorage(n)) {
-      this.numRow('Capacity MWh', n.capacityMWh, 0.1, 10000, 5, (v) => {
-        n.capacityMWh = v;
-        n.socMWh = Math.min(n.socMWh, v);
+    }
+
+    // --- storage-backed ---
+    if (n.storage) {
+      const st = n.storage;
+      this.numRow('Capacity MWh', st.capacityMWh, 0.1, 10000, 5, (v) => {
+        st.capacityMWh = v;
+        st.socMWh = Math.min(st.socMWh, v);
       });
-      this.numRow('Max power MW', n.maxPowerMW, 0, 5000, 5, (v) => (n.maxPowerMW = v));
-      this.numRow('Setpoint MW (− = charge)', n.setpointMW, -5000, 5000, 5, (v) => (n.setpointMW = v));
-      this.checkRow('Frequency response', n.freqResponse, (v) => (n.freqResponse = v));
       this.liveRow('State of charge', 'sto-soc');
+    }
+
+    // --- frequency-responsive ---
+    if (n.freq) {
+      const fr = n.freq;
+      if (fr.fcrUpMW !== null || fr.fcrDownMW !== null) {
+        this.checkRow('FCR enabled', fr.fcrEnabled, (v) => (fr.fcrEnabled = v));
+        this.numRow('FCR-up band MW', fr.fcrUpMW ?? 0, 0, 1000, 1, (v) => (fr.fcrUpMW = v));
+        this.numRow('FCR-down band MW', fr.fcrDownMW ?? 0, 0, 1000, 1, (v) => (fr.fcrDownMW = v));
+        this.numRow('Inertia H (s)', fr.inertiaH, 0, 20, 0.5, (v) => (fr.inertiaH = v));
+      } else {
+        this.checkRow('Frequency response', fr.fcrEnabled, (v) => (fr.fcrEnabled = v));
+      }
+    }
+
+    // --- output / status ---
+    if (isGridForming(n)) {
+      this.checkRow('Online', n.online, (v) => (n.online = v));
+    }
+    if (d && !isSetpoint) {
+      this.liveRow('Output', 'gen-out');
+      this.liveRow('= base + FCR + AGC', 'gen-split');
+    } else if (d && isSetpoint) {
       this.liveRow('Actual power', 'sto-p');
-    } else {
+    }
+    if (!d && !n.demand && !n.storage) {
       const p = document.createElement('p');
       p.className = 'hint';
       p.textContent = 'Junction — a pure network bus with no generation or demand.';
@@ -169,25 +231,31 @@ export class PropsPanel {
     if (sel.type === 'node') {
       const n = this.engine.nodes.get(sel.id);
       if (!n) return;
-      if (isGenerator(n)) {
-        this.setLive(
-          'gen-offer',
-          `$${this.engine.offerOf(n).toFixed(1)}/MWh · ${emissionsRate(n.tech).toFixed(2)} tCO₂/MWh`,
-        );
-        this.setLive('gen-out', `${n.outputMW.toFixed(1)} MW${n.online ? '' : ' (offline)'}`);
+      const d = n.dispatch;
+      if (d && d.mode !== 'setpoint') {
+        const emis = n.emitting ? ` · ${emissionsRate(n.emitting.tech).toFixed(2)} tCO₂/MWh` : '';
+        this.setLive('gen-offer', `$${this.engine.offerOf(n).toFixed(1)}/MWh${emis}`);
+        this.setLive('gen-out', `${d.outputMW.toFixed(1)} MW${n.online ? '' : ' (offline)'}`);
         this.setLive(
           'gen-split',
-          `${n.baseMW.toFixed(1)} ${fmtSigned(n.fcrMW)} ${fmtSigned(n.agcMW)}`,
+          `${d.baseMW.toFixed(1)} ${fmtSigned(n.freq?.fcrMW ?? 0)} ${fmtSigned(d.agcMW)}`,
         );
-      } else if (isLoad(n)) {
-        this.setLive('load-act', `${n.demandMW.toFixed(1)} MW`);
-        this.setLive('load-srv', `${n.servedMW.toFixed(1)} MW`);
-      } else if (isStorage(n)) {
+      } else if (d) {
+        this.setLive(
+          'sto-p',
+          `${d.outputMW >= 0 ? '+' : ''}${d.outputMW.toFixed(1)} MW ${d.outputMW < 0 ? '(charging)' : d.outputMW > 0 ? '(discharging)' : ''}`,
+        );
+      }
+      if (n.demand) {
+        this.setLive('load-act', `${n.demand.demandMW.toFixed(1)} MW`);
+        this.setLive('load-srv', `${n.demand.servedMW.toFixed(1)} MW`);
+      }
+      if (n.storage) {
+        const st = n.storage;
         this.setLive(
           'sto-soc',
-          `${n.socMWh.toFixed(1)} / ${n.capacityMWh.toFixed(0)} MWh (${((n.socMWh / Math.max(n.capacityMWh, 1e-9)) * 100).toFixed(0)}%)`,
+          `${st.socMWh.toFixed(1)} / ${st.capacityMWh.toFixed(0)} MWh (${((st.socMWh / Math.max(st.capacityMWh, 1e-9)) * 100).toFixed(0)}%)`,
         );
-        this.setLive('sto-p', `${n.powerMW >= 0 ? '+' : ''}${n.powerMW.toFixed(1)} MW ${n.powerMW < 0 ? '(charging)' : n.powerMW > 0 ? '(discharging)' : ''}`);
       }
     } else {
       const l = this.engine.lines.get(sel.id);
@@ -206,7 +274,7 @@ export class PropsPanel {
   private title(text: string, color: string, sub: string) {
     const div = document.createElement('div');
     div.className = 'prop-title';
-    div.innerHTML = `<span class="swatch" style="background:${color}"></span>${esc(text)} <span class="hint" style="font-weight:400">· ${sub}</span>`;
+    div.innerHTML = `<span class="swatch" style="background:${color}"></span>${esc(text)} <span class="hint" style="font-weight:400">· ${esc(sub)}</span>`;
     this.body.appendChild(div);
   }
 

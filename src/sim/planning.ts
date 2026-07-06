@@ -8,8 +8,14 @@
 // thermal protection is a seconds-scale dynamic phenomenon.
 //
 // The function mutates the passed system state (it IS the planning step):
-// generator outputs, load served, storage SoC and line flows are written back
+// unit outputs, load served, storage SoC and line flows are written back
 // so the renderer and a later dynamic-mode handoff see the dispatched state.
+//
+// Trait orchestration per island: demand units set the load; inflow-driven
+// units top up their reservoirs; setpoint-mode units (batteries) self-schedule
+// against SoC limits; the residual clears through the pricing seam over the
+// market units, with offered capacity capped by profile availability and by
+// reservoir energy for storage-backed market units (dams).
 
 import type { CalendarInstant } from './calendar';
 import { solveDcFlow } from './dcflow';
@@ -17,12 +23,20 @@ import { findIslands } from './network';
 import type { PricingScheme } from './pricing';
 import { emissionsRate, type MarketParams, type TechType } from './tech';
 import {
+  applyInflow,
+  clamp,
+  energyCappedMW,
+  integrateSocPlanning,
+  planningStoragePower,
+} from './traits';
+import { isGridForming } from './unittypes';
+import {
   NOMINAL_HZ,
-  isGenerator,
-  isLoad,
-  isStorage,
-  type GridNode,
+  hasDemand,
+  isMarketUnit,
+  isSetpointUnit,
   type Line,
+  type Unit,
 } from './types';
 
 export interface PlanningIslandResult {
@@ -59,14 +73,23 @@ export interface PlanningStepRecord {
   overloadedLineIds: string[];
 }
 
+/** Per-unit planning-step context hooks (profile availability), set by the engine. */
+export interface PlanningStepHooks {
+  /** Profile factor 0..1 for a profile-driven unit this step; 1 when absent. */
+  profileFactor(u: Unit): number;
+}
+
+const DEFAULT_HOOKS: PlanningStepHooks = { profileFactor: () => 1 };
+
 export function solvePlanningStep(
-  nodes: Map<string, GridNode>,
+  nodes: Map<string, Unit>,
   lines: Map<string, Line>,
   market: MarketParams,
   pricing: PricingScheme,
   instant: CalendarInstant,
   stepMinutes: number,
   stepIndex: number,
+  hooks: PlanningStepHooks = DEFAULT_HOOKS,
 ): PlanningStepRecord {
   const hours = stepMinutes / 60;
   const allNodes = [...nodes.values()];
@@ -83,22 +106,38 @@ export function solvePlanningStep(
 
   for (const nodeIds of islands) {
     const members = nodeIds.map((id) => nodes.get(id)!);
-    const gens = members.filter(isGenerator);
-    const loads = members.filter(isLoad);
-    const stores = members.filter(isStorage);
-    const online = gens.filter((g) => g.online);
-    const energised = online.length > 0;
+    const marketUnits = members.filter(isMarketUnit);
+    const demandUnits = members.filter(hasDemand);
+    const setpointUnits = members.filter(isSetpointUnit);
+    const energised = members.some((u) => u.online && isGridForming(u));
 
-    // Loads: quasi-steady — demand is the target, instantly (no slew).
-    for (const l of loads) l.demandMW = l.demandTargetMW;
-    const demandMW = loads.reduce((s, l) => s + l.demandMW, 0);
+    // Inflow-driven reservoirs fill first (independent of energisation —
+    // the river keeps flowing when the grid is dark).
+    for (const u of members) {
+      if (u.inflow && u.storage) {
+        u.inflow.spillMWh = applyInflow(u.storage, u.inflow.inflowMW, hours);
+      }
+    }
+
+    // Demand: quasi-steady — target (scaled by any attached profile), no slew.
+    for (const d of demandUnits) {
+      const factor = d.profile ? hooks.profileFactor(d) : 1;
+      if (d.profile) d.profile.factor = factor;
+      d.demand.demandMW = d.demand.demandTargetMW * factor;
+    }
+    const demandMW = demandUnits.reduce((s, d) => s + d.demand.demandMW, 0);
 
     if (!energised) {
-      for (const g of gens) {
-        g.baseTargetMW = 0; g.baseMW = 0; g.fcrMW = 0; g.agcMW = 0; g.outputMW = 0;
+      for (const u of members) {
+        if (u.dispatch) {
+          u.dispatch.baseTargetMW = 0;
+          u.dispatch.baseMW = 0;
+          u.dispatch.agcMW = 0;
+          u.dispatch.outputMW = 0;
+        }
+        if (u.freq) u.freq.fcrMW = 0;
+        if (u.demand) u.demand.servedMW = 0;
       }
-      for (const st of stores) { st.fcrMW = 0; st.powerMW = 0; }
-      for (const l of loads) l.servedMW = 0;
       unservedMWh += demandMW * hours;
       islandResults.push({
         key: nodeIds[0], nodeIds, energised: false,
@@ -107,50 +146,77 @@ export function solvePlanningStep(
       continue;
     }
 
-    // Storage: follows its setpoint, limited by power rating and by the
-    // energy available/storable over this step (average-power equivalent).
-    let storageNet = 0;
-    for (const st of stores) {
-      st.fcrMW = 0;
-      let p = clamp(st.setpointMW, -st.maxPowerMW, st.maxPowerMW);
-      const maxDischarge = st.socMWh / hours;
-      const maxCharge = (st.capacityMWh - st.socMWh) / hours;
-      p = clamp(p, -maxCharge, maxDischarge);
-      st.powerMW = p;
-      st.socMWh = clamp(st.socMWh - p * hours, 0, st.capacityMWh);
-      storageNet += p;
+    // Setpoint units (batteries, manually pumped hydro): follow the signed
+    // setpoint, limited by power rating and by the energy available/storable
+    // over this step (average-power equivalent).
+    let setpointNet = 0;
+    for (const u of setpointUnits) {
+      if (u.freq) u.freq.fcrMW = 0;
+      const d = u.dispatch;
+      let p: number;
+      if (u.storage) {
+        p = planningStoragePower(d.setpointMW, d.committedMW, u.storage, hours);
+        integrateSocPlanning(u.storage, p, hours);
+      } else {
+        p = clamp(d.setpointMW, -d.committedMW, d.committedMW);
+      }
+      d.baseTargetMW = p;
+      d.baseMW = p;
+      d.agcMW = 0;
+      d.outputMW = p;
+      setpointNet += p;
     }
+
+    // Offered capacity this step: committedMW × profile availability, and for
+    // storage-backed market units also capped by reservoir energy.
+    const capOf = (u: Unit): number => {
+      const d = u.dispatch!;
+      let cap = d.committedMW;
+      if (u.profile) {
+        const factor = hooks.profileFactor(u);
+        u.profile.factor = factor;
+        cap *= factor;
+      }
+      if (u.storage) cap = energyCappedMW(cap, u.storage, hours);
+      return cap;
+    };
 
     // Clear the market for the residual demand.
     const demandByNode = new Map<string, number>();
-    for (const l of loads) demandByNode.set(l.id, (demandByNode.get(l.id) ?? 0) + l.demandMW);
-    const residual = demandMW - storageNet;
+    for (const d of demandUnits) {
+      demandByNode.set(d.id, (demandByNode.get(d.id) ?? 0) + d.demand.demandMW);
+    }
+    const residual = demandMW - setpointNet;
     const res = pricing.clear({
-      gens, demandMW: residual, nodeIds, demandByNode, lines: allLines, market,
+      units: marketUnits, demandMW: residual, nodeIds, demandByNode, lines: allLines, market, capOf,
     });
     const price = res.prices.systemPrice;
     const unservedMW = res.shortfallMW;
 
     // Apply dispatch directly: no ramp slew, no FCR/AGC components.
-    for (const g of gens) {
-      const target = g.online ? clamp(res.targets.get(g.id) ?? 0, 0, g.committedMW) : 0;
-      g.baseTargetMW = target;
-      g.baseMW = target;
-      g.fcrMW = 0;
-      g.agcMW = 0;
-      g.outputMW = target;
+    for (const u of marketUnits) {
+      const d = u.dispatch;
+      const target = u.online ? clamp(res.targets.get(u.id) ?? 0, 0, d.committedMW) : 0;
+      d.baseTargetMW = target;
+      d.baseMW = target;
+      d.agcMW = 0;
+      d.outputMW = target;
+      if (u.freq) u.freq.fcrMW = 0;
+      // Storage-backed market units (dams) drain the reservoir as they run.
+      if (u.storage) integrateSocPlanning(u.storage, target, hours);
     }
 
     // Shed unserved demand pro-rata so injections stay physical.
     const servedFrac = demandMW > 1e-9 ? Math.max(0, demandMW - unservedMW) / demandMW : 1;
-    for (const l of loads) l.servedMW = l.demandMW * servedFrac;
+    for (const d of demandUnits) d.demand.servedMW = d.demand.demandMW * servedFrac;
 
-    const suppliedMW = gens.reduce((s, g) => s + g.outputMW, 0) + storageNet;
-    for (const g of gens) {
-      if (g.outputMW <= 0) continue;
-      mwByTech[g.tech] = (mwByTech[g.tech] ?? 0) + g.outputMW;
-      generationMWh += g.outputMW * hours;
-      emissionsT += g.outputMW * hours * emissionsRate(g.tech);
+    const suppliedMW = marketUnits.reduce((s, u) => s + u.dispatch.outputMW, 0) + setpointNet;
+    for (const u of marketUnits) {
+      if (!u.emitting || u.dispatch.outputMW <= 0) continue;
+      const tech = u.emitting.tech;
+      mwByTech[tech] = (mwByTech[tech] ?? 0) + u.dispatch.outputMW;
+      generationMWh += u.dispatch.outputMW * hours;
+      emissionsT += u.dispatch.outputMW * hours * emissionsRate(tech);
     }
     unservedMWh += unservedMW * hours;
     priceWeighted += price * Math.max(demandMW, 1e-9);
@@ -170,14 +236,9 @@ export function solvePlanningStep(
     const slack = new Map<string, number>();
     for (const id of isl.nodeIds) {
       const n = nodes.get(id)!;
-      let p = 0;
-      if (isGenerator(n)) {
-        p = n.outputMW;
-        slack.set(id, n.online ? n.inertiaH * n.committedMW : 0);
-      } else if (isLoad(n)) {
-        p = -n.servedMW;
-      } else if (isStorage(n)) {
-        p = n.powerMW;
+      const p = (n.dispatch?.outputMW ?? 0) - (n.demand?.servedMW ?? 0);
+      if (isMarketUnit(n) && n.freq) {
+        slack.set(id, n.online ? n.freq.inertiaH * n.dispatch.committedMW : 0);
       }
       inj.set(id, p);
     }
@@ -216,8 +277,4 @@ export function solvePlanningStep(
 /** Quasi-steady frequency for display: nominal when energised, NaN when dark. */
 export function planningFreq(energised: boolean): number {
   return energised ? NOMINAL_HZ : NaN;
-}
-
-function clamp(x: number, lo: number, hi: number): number {
-  return Math.min(hi, Math.max(lo, x));
 }

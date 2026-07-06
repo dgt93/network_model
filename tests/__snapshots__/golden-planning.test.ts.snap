@@ -1,0 +1,1516 @@
+// Vitest Snapshot v1, https://vitest.dev/guide/snapshot.html
+
+exports[`golden master: Run-1 v1 system file > loads and behaves identically (planning steps + dynamic balance) 1`] = `
+[
+  {
+    "avgPrice": 3000,
+    "emisT": 166.5,
+    "flows": [
+      {
+        "f": 185,
+        "id": "l7",
+        "st": "healthy",
+      },
+      {
+        "f": 0,
+        "id": "l8",
+        "st": "healthy",
+      },
+      {
+        "f": 0,
+        "id": "l9",
+        "st": "tripped",
+      },
+      {
+        "f": 185,
+        "id": "l10",
+        "st": "healthy",
+      },
+    ],
+    "genMWh": 185,
+    "gens": [
+      {
+        "id": "n1",
+        "online": true,
+        "out": 185,
+      },
+      {
+        "id": "n2",
+        "online": true,
+        "out": 0,
+      },
+      {
+        "id": "n3",
+        "online": false,
+        "out": 0,
+      },
+    ],
+    "hour": 0,
+    "i": 0,
+    "intensity": 0.9,
+    "islands": [
+      {
+        "demand": 190,
+        "energised": true,
+        "key": "n1",
+        "price": 3000,
+        "supplied": 185,
+        "unserved": 5,
+      },
+      {
+        "demand": 0,
+        "energised": false,
+        "key": "n3",
+        "price": 0,
+        "supplied": 0,
+        "unserved": 0,
+      },
+      {
+        "demand": 0,
+        "energised": false,
+        "key": "n4",
+        "price": 0,
+        "supplied": 0,
+        "unserved": 0,
+      },
+    ],
+    "loads": [
+      {
+        "d": 190,
+        "id": "n6",
+        "srv": 185,
+      },
+    ],
+    "mwhByTech": {
+      "coal": 185,
+    },
+    "overloads": [],
+    "storage": [
+      {
+        "id": "n4",
+        "p": 0,
+        "soc": 33.5,
+      },
+    ],
+    "time": "2026-01-05T00:00:00.000Z",
+    "unservedMWh": 5,
+    "weekend": false,
+  },
+  {
+    "avgPrice": 3000,
+    "emisT": 166.5,
+    "flows": [
+      {
+        "f": 185,
+        "id": "l7",
+        "st": "healthy",
+      },
+      {
+        "f": 0,
+        "id": "l8",
+        "st": "healthy",
+      },
+      {
+        "f": 0,
+        "id": "l9",
+        "st": "tripped",
+      },
+      {
+        "f": 185,
+        "id": "l10",
+        "st": "healthy",
+      },
+    ],
+    "genMWh": 185,
+    "gens": [
+      {
+        "id": "n1",
+        "online": true,
+        "out": 185,
+      },
+      {
+        "id": "n2",
+        "online": true,
+        "out": 0,
+      },
+      {
+        "id": "n3",
+        "online": false,
+        "out": 0,
+      },
+    ],
+    "hour": 1,
+    "i": 1,
+    "intensity": 0.9,
+    "islands": [
+      {
+        "demand": 190,
+        "energised": true,
+        "key": "n1",
+        "price": 3000,
+        "supplied": 185,
+        "unserved": 5,
+      },
+      {
+        "demand": 0,
+        "energised": false,
+        "key": "n3",
+        "price": 0,
+        "supplied": 0,
+        "unserved": 0,
+      },
+      {
+        "demand": 0,
+        "energised": false,
+        "key": "n4",
+        "price": 0,
+        "supplied": 0,
+        "unserved": 0,
+      },
+    ],
+    "loads": [
+      {
+        "d": 190,
+        "id": "n6",
+        "srv": 185,
+      },
+    ],
+    "mwhByTech": {
+      "coal": 185,
+    },
+    "overloads": [],
+    "storage": [
+      {
+        "id": "n4",
+        "p": 0,
+        "soc": 33.5,
+      },
+    ],
+    "time": "2026-01-05T01:00:00.000Z",
+    "unservedMWh": 5,
+    "weekend": false,
+  },
+  {
+    "f": 49.048928,
+    "gens": [
+      {
+        "id": "n1",
+        "online": true,
+        "out": 200,
+      },
+      {
+        "id": "n2",
+        "online": true,
+        "out": 0,
+      },
+      {
+        "id": "n3",
+        "online": false,
+        "out": 0,
+      },
+    ],
+    "loads": [
+      {
+        "id": "n6",
+        "srv": 215.022423,
+      },
+    ],
+    "smp": 3000,
+    "storage": [
+      {
+        "id": "n4",
+        "p": 0,
+        "soc": 33.5,
+      },
+    ],
+  },
+]
+`;
+
+exports[`golden master: planning mode > constrained feeder reports overload violations without tripping 1`] = `
+{
+  "avgPrice": 102.5,
+  "emisT": 175.8,
+  "flows": [
+    {
+      "f": 120,
+      "id": "l9",
+      "st": "healthy",
+    },
+    {
+      "f": 140,
+      "id": "l10",
+      "st": "healthy",
+    },
+    {
+      "f": 100,
+      "id": "l11",
+      "st": "healthy",
+    },
+    {
+      "f": 20,
+      "id": "l12",
+      "st": "healthy",
+    },
+    {
+      "f": 0,
+      "id": "l13",
+      "st": "healthy",
+    },
+    {
+      "f": 213.333333,
+      "id": "l14",
+      "st": "healthy",
+    },
+    {
+      "f": 166.666667,
+      "id": "l15",
+      "st": "healthy",
+    },
+    {
+      "f": -6.666667,
+      "id": "l16",
+      "st": "healthy",
+    },
+  ],
+  "genMWh": 380,
+  "gens": [
+    {
+      "id": "n1",
+      "online": true,
+      "out": 120,
+    },
+    {
+      "id": "n2",
+      "online": true,
+      "out": 140,
+    },
+    {
+      "id": "n3",
+      "online": true,
+      "out": 100,
+    },
+    {
+      "id": "n4",
+      "online": true,
+      "out": 20,
+    },
+  ],
+  "hour": 1,
+  "i": 1,
+  "intensity": 0.462632,
+  "islands": [
+    {
+      "demand": 380,
+      "energised": true,
+      "key": "n1",
+      "price": 102.5,
+      "supplied": 380,
+      "unserved": 0,
+    },
+  ],
+  "loads": [
+    {
+      "d": 220,
+      "id": "n7",
+      "srv": 220,
+    },
+    {
+      "d": 160,
+      "id": "n8",
+      "srv": 160,
+    },
+  ],
+  "mwhByTech": {
+    "ccgt": 100,
+    "coal": 140,
+    "nuclear": 120,
+    "ocgt": 20,
+  },
+  "overloads": [
+    "l15",
+  ],
+  "storage": [
+    {
+      "id": "n5",
+      "p": 0,
+      "soc": 40,
+    },
+  ],
+  "time": "2026-01-05T01:00:00.000Z",
+  "unservedMWh": 0,
+  "weekend": false,
+}
+`;
+
+exports[`golden master: planning mode > manual tie trip islands the factory dark; reclose re-energises it 1`] = `
+[
+  {
+    "avgPrice": 34,
+    "emisT": 90,
+    "flows": [
+      {
+        "f": 120,
+        "id": "l9",
+        "st": "healthy",
+      },
+      {
+        "f": 100,
+        "id": "l10",
+        "st": "healthy",
+      },
+      {
+        "f": 0,
+        "id": "l11",
+        "st": "healthy",
+      },
+      {
+        "f": 0,
+        "id": "l12",
+        "st": "healthy",
+      },
+      {
+        "f": 0,
+        "id": "l13",
+        "st": "healthy",
+      },
+      {
+        "f": 220,
+        "id": "l14",
+        "st": "healthy",
+      },
+      {
+        "f": 0,
+        "id": "l15",
+        "st": "tripped",
+      },
+      {
+        "f": 0,
+        "id": "l16",
+        "st": "tripped",
+      },
+    ],
+    "genMWh": 220,
+    "gens": [
+      {
+        "id": "n1",
+        "online": true,
+        "out": 120,
+      },
+      {
+        "id": "n2",
+        "online": true,
+        "out": 100,
+      },
+      {
+        "id": "n3",
+        "online": true,
+        "out": 0,
+      },
+      {
+        "id": "n4",
+        "online": true,
+        "out": 0,
+      },
+    ],
+    "hour": 1,
+    "i": 1,
+    "intensity": 0.409091,
+    "islands": [
+      {
+        "demand": 220,
+        "energised": true,
+        "key": "n1",
+        "price": 34,
+        "supplied": 220,
+        "unserved": 0,
+      },
+      {
+        "demand": 60,
+        "energised": false,
+        "key": "n8",
+        "price": 0,
+        "supplied": 0,
+        "unserved": 60,
+      },
+    ],
+    "loads": [
+      {
+        "d": 220,
+        "id": "n7",
+        "srv": 220,
+      },
+      {
+        "d": 60,
+        "id": "n8",
+        "srv": 0,
+      },
+    ],
+    "mwhByTech": {
+      "coal": 100,
+      "nuclear": 120,
+    },
+    "overloads": [],
+    "storage": [
+      {
+        "id": "n5",
+        "p": 0,
+        "soc": 40,
+      },
+    ],
+    "time": "2026-01-05T01:00:00.000Z",
+    "unservedMWh": 60,
+    "weekend": false,
+  },
+  {
+    "avgPrice": 64.2,
+    "emisT": 133.6,
+    "flows": [
+      {
+        "f": 120,
+        "id": "l9",
+        "st": "healthy",
+      },
+      {
+        "f": 140,
+        "id": "l10",
+        "st": "healthy",
+      },
+      {
+        "f": 20,
+        "id": "l11",
+        "st": "healthy",
+      },
+      {
+        "f": 0,
+        "id": "l12",
+        "st": "healthy",
+      },
+      {
+        "f": 0,
+        "id": "l13",
+        "st": "healthy",
+      },
+      {
+        "f": 280,
+        "id": "l14",
+        "st": "healthy",
+      },
+      {
+        "f": 0,
+        "id": "l15",
+        "st": "tripped",
+      },
+      {
+        "f": 60,
+        "id": "l16",
+        "st": "healthy",
+      },
+    ],
+    "genMWh": 280,
+    "gens": [
+      {
+        "id": "n1",
+        "online": true,
+        "out": 120,
+      },
+      {
+        "id": "n2",
+        "online": true,
+        "out": 140,
+      },
+      {
+        "id": "n3",
+        "online": true,
+        "out": 20,
+      },
+      {
+        "id": "n4",
+        "online": true,
+        "out": 0,
+      },
+    ],
+    "hour": 2,
+    "i": 2,
+    "intensity": 0.477143,
+    "islands": [
+      {
+        "demand": 280,
+        "energised": true,
+        "key": "n1",
+        "price": 64.2,
+        "supplied": 280,
+        "unserved": 0,
+      },
+    ],
+    "loads": [
+      {
+        "d": 220,
+        "id": "n7",
+        "srv": 220,
+      },
+      {
+        "d": 60,
+        "id": "n8",
+        "srv": 60,
+      },
+    ],
+    "mwhByTech": {
+      "ccgt": 20,
+      "coal": 140,
+      "nuclear": 120,
+    },
+    "overloads": [
+      "l14",
+    ],
+    "storage": [
+      {
+        "id": "n5",
+        "p": 0,
+        "soc": 40,
+      },
+    ],
+    "time": "2026-01-05T02:00:00.000Z",
+    "unservedMWh": 0,
+    "weekend": false,
+  },
+]
+`;
+
+exports[`golden master: planning mode > mode handoff planning → dynamic lands on the dispatched operating point 1`] = `
+{
+  "demand": 280,
+  "gens": [
+    {
+      "id": "n1",
+      "out": 120,
+    },
+    {
+      "id": "n2",
+      "out": 140,
+    },
+    {
+      "id": "n3",
+      "out": 20,
+    },
+    {
+      "id": "n4",
+      "out": 0,
+    },
+  ],
+  "smp": 64.2,
+  "storage": [
+    {
+      "id": "n5",
+      "soc": 40,
+    },
+  ],
+  "supplied": 280,
+}
+`;
+
+exports[`golden master: planning mode > week-scale scripted run: demand moves, storage cycles, carbon price flips the stack 1`] = `
+[
+  {
+    "avgPrice": 64.2,
+    "emisT": 133.6,
+    "flows": [
+      {
+        "f": 120,
+        "id": "l9",
+        "st": "healthy",
+      },
+      {
+        "f": 140,
+        "id": "l10",
+        "st": "healthy",
+      },
+      {
+        "f": 20,
+        "id": "l11",
+        "st": "healthy",
+      },
+      {
+        "f": 0,
+        "id": "l12",
+        "st": "healthy",
+      },
+      {
+        "f": 0,
+        "id": "l13",
+        "st": "healthy",
+      },
+      {
+        "f": 184.761905,
+        "id": "l14",
+        "st": "healthy",
+      },
+      {
+        "f": 95.238095,
+        "id": "l15",
+        "st": "healthy",
+      },
+      {
+        "f": -35.238095,
+        "id": "l16",
+        "st": "healthy",
+      },
+    ],
+    "genMWh": 280,
+    "gens": [
+      {
+        "id": "n1",
+        "online": true,
+        "out": 120,
+      },
+      {
+        "id": "n2",
+        "online": true,
+        "out": 140,
+      },
+      {
+        "id": "n3",
+        "online": true,
+        "out": 20,
+      },
+      {
+        "id": "n4",
+        "online": true,
+        "out": 0,
+      },
+    ],
+    "hour": 0,
+    "i": 0,
+    "intensity": 0.477143,
+    "islands": [
+      {
+        "demand": 280,
+        "energised": true,
+        "key": "n1",
+        "price": 64.2,
+        "supplied": 280,
+        "unserved": 0,
+      },
+    ],
+    "loads": [
+      {
+        "d": 220,
+        "id": "n7",
+        "srv": 220,
+      },
+      {
+        "d": 60,
+        "id": "n8",
+        "srv": 60,
+      },
+    ],
+    "mwhByTech": {
+      "ccgt": 20,
+      "coal": 140,
+      "nuclear": 120,
+    },
+    "overloads": [
+      "l15",
+    ],
+    "storage": [
+      {
+        "id": "n5",
+        "p": 0,
+        "soc": 40,
+      },
+    ],
+    "time": "2026-01-05T00:00:00.000Z",
+    "unservedMWh": 0,
+    "weekend": false,
+  },
+  {
+    "avgPrice": 34,
+    "emisT": 117,
+    "flows": [
+      {
+        "f": 120,
+        "id": "l9",
+        "st": "healthy",
+      },
+      {
+        "f": 130,
+        "id": "l10",
+        "st": "healthy",
+      },
+      {
+        "f": 0,
+        "id": "l11",
+        "st": "healthy",
+      },
+      {
+        "f": 0,
+        "id": "l12",
+        "st": "healthy",
+      },
+      {
+        "f": 30,
+        "id": "l13",
+        "st": "healthy",
+      },
+      {
+        "f": 184.761905,
+        "id": "l14",
+        "st": "healthy",
+      },
+      {
+        "f": 95.238095,
+        "id": "l15",
+        "st": "healthy",
+      },
+      {
+        "f": -35.238095,
+        "id": "l16",
+        "st": "healthy",
+      },
+    ],
+    "genMWh": 250,
+    "gens": [
+      {
+        "id": "n1",
+        "online": true,
+        "out": 120,
+      },
+      {
+        "id": "n2",
+        "online": true,
+        "out": 130,
+      },
+      {
+        "id": "n3",
+        "online": true,
+        "out": 0,
+      },
+      {
+        "id": "n4",
+        "online": true,
+        "out": 0,
+      },
+    ],
+    "hour": 1,
+    "i": 1,
+    "intensity": 0.468,
+    "islands": [
+      {
+        "demand": 280,
+        "energised": true,
+        "key": "n1",
+        "price": 34,
+        "supplied": 280,
+        "unserved": 0,
+      },
+    ],
+    "loads": [
+      {
+        "d": 220,
+        "id": "n7",
+        "srv": 220,
+      },
+      {
+        "d": 60,
+        "id": "n8",
+        "srv": 60,
+      },
+    ],
+    "mwhByTech": {
+      "coal": 130,
+      "nuclear": 120,
+    },
+    "overloads": [
+      "l15",
+    ],
+    "storage": [
+      {
+        "id": "n5",
+        "p": 30,
+        "soc": 10,
+      },
+    ],
+    "time": "2026-01-05T01:00:00.000Z",
+    "unservedMWh": 0,
+    "weekend": false,
+  },
+  {
+    "avgPrice": 64.2,
+    "emisT": 133.6,
+    "flows": [
+      {
+        "f": 120,
+        "id": "l9",
+        "st": "healthy",
+      },
+      {
+        "f": 140,
+        "id": "l10",
+        "st": "healthy",
+      },
+      {
+        "f": 20,
+        "id": "l11",
+        "st": "healthy",
+      },
+      {
+        "f": 0,
+        "id": "l12",
+        "st": "healthy",
+      },
+      {
+        "f": 0,
+        "id": "l13",
+        "st": "healthy",
+      },
+      {
+        "f": 184.761905,
+        "id": "l14",
+        "st": "healthy",
+      },
+      {
+        "f": 95.238095,
+        "id": "l15",
+        "st": "healthy",
+      },
+      {
+        "f": -35.238095,
+        "id": "l16",
+        "st": "healthy",
+      },
+    ],
+    "genMWh": 280,
+    "gens": [
+      {
+        "id": "n1",
+        "online": true,
+        "out": 120,
+      },
+      {
+        "id": "n2",
+        "online": true,
+        "out": 140,
+      },
+      {
+        "id": "n3",
+        "online": true,
+        "out": 20,
+      },
+      {
+        "id": "n4",
+        "online": true,
+        "out": 0,
+      },
+    ],
+    "hour": 3,
+    "i": 3,
+    "intensity": 0.477143,
+    "islands": [
+      {
+        "demand": 280,
+        "energised": true,
+        "key": "n1",
+        "price": 64.2,
+        "supplied": 280,
+        "unserved": 0,
+      },
+    ],
+    "loads": [
+      {
+        "d": 220,
+        "id": "n7",
+        "srv": 220,
+      },
+      {
+        "d": 60,
+        "id": "n8",
+        "srv": 60,
+      },
+    ],
+    "mwhByTech": {
+      "ccgt": 20,
+      "coal": 140,
+      "nuclear": 120,
+    },
+    "overloads": [
+      "l15",
+    ],
+    "storage": [
+      {
+        "id": "n5",
+        "p": 0,
+        "soc": 0,
+      },
+    ],
+    "time": "2026-01-05T03:00:00.000Z",
+    "unservedMWh": 0,
+    "weekend": false,
+  },
+  {
+    "avgPrice": 64.2,
+    "emisT": 148.8,
+    "flows": [
+      {
+        "f": 120,
+        "id": "l9",
+        "st": "healthy",
+      },
+      {
+        "f": 140,
+        "id": "l10",
+        "st": "healthy",
+      },
+      {
+        "f": 60,
+        "id": "l11",
+        "st": "healthy",
+      },
+      {
+        "f": 0,
+        "id": "l12",
+        "st": "healthy",
+      },
+      {
+        "f": -40,
+        "id": "l13",
+        "st": "healthy",
+      },
+      {
+        "f": 184.761905,
+        "id": "l14",
+        "st": "healthy",
+      },
+      {
+        "f": 95.238095,
+        "id": "l15",
+        "st": "healthy",
+      },
+      {
+        "f": -35.238095,
+        "id": "l16",
+        "st": "healthy",
+      },
+    ],
+    "genMWh": 320,
+    "gens": [
+      {
+        "id": "n1",
+        "online": true,
+        "out": 120,
+      },
+      {
+        "id": "n2",
+        "online": true,
+        "out": 140,
+      },
+      {
+        "id": "n3",
+        "online": true,
+        "out": 60,
+      },
+      {
+        "id": "n4",
+        "online": true,
+        "out": 0,
+      },
+    ],
+    "hour": 4,
+    "i": 4,
+    "intensity": 0.465,
+    "islands": [
+      {
+        "demand": 280,
+        "energised": true,
+        "key": "n1",
+        "price": 64.2,
+        "supplied": 280,
+        "unserved": 0,
+      },
+    ],
+    "loads": [
+      {
+        "d": 220,
+        "id": "n7",
+        "srv": 220,
+      },
+      {
+        "d": 60,
+        "id": "n8",
+        "srv": 60,
+      },
+    ],
+    "mwhByTech": {
+      "ccgt": 60,
+      "coal": 140,
+      "nuclear": 120,
+    },
+    "overloads": [
+      "l15",
+    ],
+    "storage": [
+      {
+        "id": "n5",
+        "p": -40,
+        "soc": 40,
+      },
+    ],
+    "time": "2026-01-05T04:00:00.000Z",
+    "unservedMWh": 0,
+    "weekend": false,
+  },
+  {
+    "avgPrice": 102.5,
+    "emisT": 181.7,
+    "flows": [
+      {
+        "f": 120,
+        "id": "l9",
+        "st": "healthy",
+      },
+      {
+        "f": 140,
+        "id": "l10",
+        "st": "healthy",
+      },
+      {
+        "f": 100,
+        "id": "l11",
+        "st": "healthy",
+      },
+      {
+        "f": 30,
+        "id": "l12",
+        "st": "healthy",
+      },
+      {
+        "f": 0,
+        "id": "l13",
+        "st": "healthy",
+      },
+      {
+        "f": 268.571429,
+        "id": "l14",
+        "st": "healthy",
+      },
+      {
+        "f": 121.428571,
+        "id": "l15",
+        "st": "healthy",
+      },
+      {
+        "f": -61.428571,
+        "id": "l16",
+        "st": "healthy",
+      },
+    ],
+    "genMWh": 390,
+    "gens": [
+      {
+        "id": "n1",
+        "online": true,
+        "out": 120,
+      },
+      {
+        "id": "n2",
+        "online": true,
+        "out": 140,
+      },
+      {
+        "id": "n3",
+        "online": true,
+        "out": 100,
+      },
+      {
+        "id": "n4",
+        "online": true,
+        "out": 30,
+      },
+    ],
+    "hour": 5,
+    "i": 5,
+    "intensity": 0.465897,
+    "islands": [
+      {
+        "demand": 390,
+        "energised": true,
+        "key": "n1",
+        "price": 102.5,
+        "supplied": 390,
+        "unserved": 0,
+      },
+    ],
+    "loads": [
+      {
+        "d": 330,
+        "id": "n7",
+        "srv": 330,
+      },
+      {
+        "d": 60,
+        "id": "n8",
+        "srv": 60,
+      },
+    ],
+    "mwhByTech": {
+      "ccgt": 100,
+      "coal": 140,
+      "nuclear": 120,
+      "ocgt": 30,
+    },
+    "overloads": [
+      "l14",
+      "l15",
+      "l16",
+    ],
+    "storage": [
+      {
+        "id": "n5",
+        "p": 0,
+        "soc": 40,
+      },
+    ],
+    "time": "2026-01-05T05:00:00.000Z",
+    "unservedMWh": 0,
+    "weekend": false,
+  },
+  {
+    "avgPrice": 3000,
+    "emisT": 199.4,
+    "flows": [
+      {
+        "f": 120,
+        "id": "l9",
+        "st": "healthy",
+      },
+      {
+        "f": 140,
+        "id": "l10",
+        "st": "healthy",
+      },
+      {
+        "f": 100,
+        "id": "l11",
+        "st": "healthy",
+      },
+      {
+        "f": 60,
+        "id": "l12",
+        "st": "healthy",
+      },
+      {
+        "f": 0,
+        "id": "l13",
+        "st": "healthy",
+      },
+      {
+        "f": 299.310345,
+        "id": "l14",
+        "st": "healthy",
+      },
+      {
+        "f": 120.689655,
+        "id": "l15",
+        "st": "healthy",
+      },
+      {
+        "f": -77.241379,
+        "id": "l16",
+        "st": "healthy",
+      },
+    ],
+    "genMWh": 420,
+    "gens": [
+      {
+        "id": "n1",
+        "online": true,
+        "out": 120,
+      },
+      {
+        "id": "n2",
+        "online": true,
+        "out": 140,
+      },
+      {
+        "id": "n3",
+        "online": true,
+        "out": 100,
+      },
+      {
+        "id": "n4",
+        "online": true,
+        "out": 60,
+      },
+    ],
+    "hour": 6,
+    "i": 6,
+    "intensity": 0.474762,
+    "islands": [
+      {
+        "demand": 580,
+        "energised": true,
+        "key": "n1",
+        "price": 3000,
+        "supplied": 420,
+        "unserved": 160,
+      },
+    ],
+    "loads": [
+      {
+        "d": 520,
+        "id": "n7",
+        "srv": 376.551724,
+      },
+      {
+        "d": 60,
+        "id": "n8",
+        "srv": 43.448276,
+      },
+    ],
+    "mwhByTech": {
+      "ccgt": 100,
+      "coal": 140,
+      "nuclear": 120,
+      "ocgt": 60,
+    },
+    "overloads": [
+      "l14",
+      "l15",
+      "l16",
+    ],
+    "storage": [
+      {
+        "id": "n5",
+        "p": 0,
+        "soc": 40,
+      },
+    ],
+    "time": "2026-01-05T06:00:00.000Z",
+    "unservedMWh": 160,
+    "weekend": false,
+  },
+  {
+    "avgPrice": 124,
+    "emisT": 119,
+    "flows": [
+      {
+        "f": 120,
+        "id": "l9",
+        "st": "healthy",
+      },
+      {
+        "f": 90,
+        "id": "l10",
+        "st": "healthy",
+      },
+      {
+        "f": 100,
+        "id": "l11",
+        "st": "healthy",
+      },
+      {
+        "f": 0,
+        "id": "l12",
+        "st": "healthy",
+      },
+      {
+        "f": 0,
+        "id": "l13",
+        "st": "healthy",
+      },
+      {
+        "f": 207.619048,
+        "id": "l14",
+        "st": "healthy",
+      },
+      {
+        "f": 102.380952,
+        "id": "l15",
+        "st": "healthy",
+      },
+      {
+        "f": -42.380952,
+        "id": "l16",
+        "st": "healthy",
+      },
+    ],
+    "genMWh": 310,
+    "gens": [
+      {
+        "id": "n1",
+        "online": true,
+        "out": 120,
+      },
+      {
+        "id": "n2",
+        "online": true,
+        "out": 90,
+      },
+      {
+        "id": "n3",
+        "online": true,
+        "out": 100,
+      },
+      {
+        "id": "n4",
+        "online": true,
+        "out": 0,
+      },
+    ],
+    "hour": 7,
+    "i": 7,
+    "intensity": 0.383871,
+    "islands": [
+      {
+        "demand": 310,
+        "energised": true,
+        "key": "n1",
+        "price": 124,
+        "supplied": 310,
+        "unserved": 0,
+      },
+    ],
+    "loads": [
+      {
+        "d": 250,
+        "id": "n7",
+        "srv": 250,
+      },
+      {
+        "d": 60,
+        "id": "n8",
+        "srv": 60,
+      },
+    ],
+    "mwhByTech": {
+      "ccgt": 100,
+      "coal": 90,
+      "nuclear": 120,
+    },
+    "overloads": [
+      "l15",
+    ],
+    "storage": [
+      {
+        "id": "n5",
+        "p": 0,
+        "soc": 40,
+      },
+    ],
+    "time": "2026-01-05T07:00:00.000Z",
+    "unservedMWh": 0,
+    "weekend": false,
+  },
+  {
+    "avgPrice": 64.2,
+    "emisT": 66.8,
+    "flows": [
+      {
+        "f": 120,
+        "id": "l9",
+        "st": "healthy",
+      },
+      {
+        "f": 140,
+        "id": "l10",
+        "st": "healthy",
+      },
+      {
+        "f": 20,
+        "id": "l11",
+        "st": "healthy",
+      },
+      {
+        "f": 0,
+        "id": "l12",
+        "st": "healthy",
+      },
+      {
+        "f": 0,
+        "id": "l13",
+        "st": "healthy",
+      },
+      {
+        "f": 184.761905,
+        "id": "l14",
+        "st": "healthy",
+      },
+      {
+        "f": 95.238095,
+        "id": "l15",
+        "st": "healthy",
+      },
+      {
+        "f": -35.238095,
+        "id": "l16",
+        "st": "healthy",
+      },
+    ],
+    "genMWh": 140,
+    "gens": [
+      {
+        "id": "n1",
+        "online": true,
+        "out": 120,
+      },
+      {
+        "id": "n2",
+        "online": true,
+        "out": 140,
+      },
+      {
+        "id": "n3",
+        "online": true,
+        "out": 20,
+      },
+      {
+        "id": "n4",
+        "online": true,
+        "out": 0,
+      },
+    ],
+    "hour": 0,
+    "i": 0,
+    "intensity": 0.477143,
+    "islands": [
+      {
+        "demand": 280,
+        "energised": true,
+        "key": "n1",
+        "price": 64.2,
+        "supplied": 280,
+        "unserved": 0,
+      },
+    ],
+    "loads": [
+      {
+        "d": 220,
+        "id": "n7",
+        "srv": 220,
+      },
+      {
+        "d": 60,
+        "id": "n8",
+        "srv": 60,
+      },
+    ],
+    "mwhByTech": {
+      "ccgt": 10,
+      "coal": 70,
+      "nuclear": 60,
+    },
+    "overloads": [
+      "l15",
+    ],
+    "storage": [
+      {
+        "id": "n5",
+        "p": 0,
+        "soc": 40,
+      },
+    ],
+    "time": "2026-01-10T00:00:00.000Z",
+    "unservedMWh": 0,
+    "weekend": true,
+  },
+]
+`;
