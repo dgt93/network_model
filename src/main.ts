@@ -6,6 +6,7 @@ import { Interactions } from './ui/interactions';
 import { PropsPanel } from './ui/panel';
 import { StatsPanel } from './ui/stats';
 import { MarketPanel } from './ui/market';
+import { ProfilesPanel } from './ui/profiles';
 import { FreqChart, MeritChart, MixChart } from './ui/charts';
 
 const engine = new Engine();
@@ -25,6 +26,18 @@ const renderer = new Renderer(canvas, engine, ui);
 const props = new PropsPanel(engine, ui);
 const stats = new StatsPanel(engine);
 const market = new MarketPanel(engine);
+const profilesPanel = new ProfilesPanel(engine);
+profilesPanel.onProfilesChange = () => {
+  props.invalidate();
+  props.refresh();
+};
+profilesPanel.onScenarioChange = () => {
+  // Weather/profile parameters changed: the solved planning run is stale.
+  if (engine.mode === 'planning') {
+    engine.resetPlanningRun();
+    engine.stepPlanning();
+  }
+};
 const freqChart = new FreqChart(document.getElementById('freq-chart') as HTMLCanvasElement, engine, tooltip);
 const mixChart = new MixChart(
   document.getElementById('mix-chart') as HTMLCanvasElement,
@@ -176,6 +189,8 @@ fileInput.addEventListener('change', async () => {
     loadSystem(engine, parseSystemFile(await f.text()));
     ui.selection = null;
     market.refreshFromEngine();
+    profilesPanel.refreshFromEngine();
+    props.invalidate();
     props.refresh();
     syncModeUI();
   } catch (err) {

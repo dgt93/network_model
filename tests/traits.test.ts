@@ -118,7 +118,8 @@ describe('inflow-driven: reservoir fill and spill', () => {
 describe('unit type registry: named trait combinations', () => {
   it('expresses the Run-1 unit types as trait combinations', () => {
     expect(UNIT_TYPES.generator.traits).toEqual(['dispatchable', 'frequency-responsive', 'emitting']);
-    expect(UNIT_TYPES.load.traits).toEqual(['demand']);
+    // Plain demand — plus the (inert until attached) profile trait from half 2.
+    expect(UNIT_TYPES.load.traits).toEqual(['demand', 'profile-driven']);
     expect(UNIT_TYPES.storage.traits).toEqual(['storage-backed', 'dispatchable', 'frequency-responsive']);
     expect(UNIT_TYPES.junction.traits).toEqual([]);
   });

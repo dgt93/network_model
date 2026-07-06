@@ -48,8 +48,8 @@
       <label class="ctl toggle dyn-only" title="Secondary frequency restoration"><input id="chk-agc" type="checkbox" checked />AGC</label>
       <button id="btn-trip" title="Then click a line to trip it">⚡ Trip line</button>
       <button id="btn-save" title="Export the run's time-series as JSON">⇩ Save data</button>
-      <button id="btn-save-system" title="Save the whole system (topology, units, market, mode) as a v1 system file">⇩ System</button>
-      <button id="btn-load-system" title="Load a v1 system file">⇧ Load</button>
+      <button id="btn-save-system" title="Save the whole system (topology, units, profiles, weather scenario, market, mode) as a system file">⇩ System</button>
+      <button id="btn-load-system" title="Load a system file (any schema version since v1)">⇧ Load</button>
       <input id="file-load-system" type="file" accept=".json,application/json" hidden />
       <span class="spacer"></span>
       <span id="clock" class="mono">t = 0.0 s</span>
@@ -67,6 +67,10 @@
         <section id="market-panel">
           <h2>Market</h2>
           <div id="market-body"></div>
+        </section>
+        <section id="profiles-panel">
+          <h2>Profiles &amp; weather</h2>
+          <div id="profiles-body"></div>
         </section>
         <section id="stats-panel">
           <h2>System stats</h2>

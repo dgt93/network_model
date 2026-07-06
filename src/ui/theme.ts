@@ -57,6 +57,10 @@ export const NODE_COLORS: Record<string, string> = {
   load: '#d95926',
   storage: '#199e70',
   junction: '#898781',
+  hydro: '#6db3f2',
+  'pumped-hydro': '#31a883',
+  'wind-farm': '#008300',
+  'solar-farm': '#c98500',
 };
 
 /**

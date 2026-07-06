@@ -20,6 +20,11 @@ export class PropsPanel {
   private liveEls = new Map<string, HTMLElement>();
   private builtFor: string | null = null;
 
+  /** Force a rebuild on the next refresh (e.g. the profile list changed). */
+  invalidate() {
+    this.builtFor = null;
+  }
+
   constructor(
     private engine: Engine,
     private ui: UiState,
@@ -67,7 +72,7 @@ export class PropsPanel {
     // --- dispatchable (market) ---
     if (d && !isSetpoint) {
       this.numRow('Committed MW', d.committedMW, 0, 10000, 5, (v) => (d.committedMW = v));
-      if (n.emitting) {
+      if (n.emitting && n.kind === 'generator') {
         const em = n.emitting;
         this.selectRow<TechType>(
           'Technology',
@@ -129,6 +134,29 @@ export class PropsPanel {
           },
         );
       }
+    }
+
+    // --- profile-driven: attach a reusable profile of the type's kind ---
+    if (n.profile && spec.profileKind) {
+      const pr = n.profile;
+      const options: [string, string][] = [
+        ['', spec.profileKind === 'demand' ? '— none (manual target) —' : '— none (full availability) —'],
+        ...[...this.engine.profiles.values()]
+          .filter((p) => p.kind === spec.profileKind)
+          .map((p) => [p.id, p.name + (p.data ? ' (CSV)' : '')] as [string, string]),
+      ];
+      this.selectRow('Profile', pr.profileId ?? '', options, (v) => {
+        pr.profileId = v || null;
+        if (!pr.profileId) pr.factor = 1;
+      });
+      this.liveRow('Profile factor', 'prof-fac');
+    }
+
+    // --- inflow-driven (dam): external water inflow feeding the reservoir ---
+    if (n.inflow) {
+      const inf = n.inflow;
+      this.numRow('Inflow MW (river)', inf.inflowMW, 0, 5000, 5, (v) => (inf.inflowMW = v));
+      this.liveRow('Spill (last step)', 'inflow-spill');
     }
 
     // --- demand ---
@@ -255,6 +283,19 @@ export class PropsPanel {
         this.setLive(
           'sto-soc',
           `${st.socMWh.toFixed(1)} / ${st.capacityMWh.toFixed(0)} MWh (${((st.socMWh / Math.max(st.capacityMWh, 1e-9)) * 100).toFixed(0)}%)`,
+        );
+      }
+      if (n.profile) {
+        const p = n.profile.profileId ? this.engine.profiles.get(n.profile.profileId) : null;
+        this.setLive(
+          'prof-fac',
+          p ? `${(n.profile.factor * 100).toFixed(0)}% of rating · ${p.name}` : '— none attached',
+        );
+      }
+      if (n.inflow) {
+        this.setLive(
+          'inflow-spill',
+          n.inflow.spillMWh > 0.01 ? `${n.inflow.spillMWh.toFixed(1)} MWh over the dam` : 'none',
         );
       }
     } else {

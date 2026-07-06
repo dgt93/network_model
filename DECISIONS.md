@@ -475,3 +475,100 @@ freq with null bands, junction → bare) and load transparently; the app always
 re-saves at the current version. The migration is covered by direct
 shape assertions, a behavioural golden (fixture file → identical planning
 and dynamic numbers), and an end-to-end browser load of a v1 file.
+
+## 21. Profile system: procedural, normalised, weather-fed
+
+**Decision: a `Profile` is a first-class object (id, name, kind, seed, a few
+knobs, optional imported data) held on the engine and attached to units by id
+— one profile can drive many units. `profileFactor()` returns a multiplier of
+the unit's OWN rating (committedMW for sources, demandTargetMW for demand), so
+profiles are dimensionless shapes and units keep a single sizing field.**
+
+Generators are procedural, never edited point-by-point:
+
+- **Solar** — latitude (from the shared scenario) + day-of-year → declination
+  → solar elevation; sunrise/sunset and the clear-sky bell fall out of the
+  geometry, seasonal amplitude out of the declination. Knobs: orientation
+  (shifts the daily peak east/west) and tilt (steeper panels flatten the
+  seasonal swing by catching low winter sun). Cloud attenuation reads the
+  SHARED cloud field plus a small seeded site-local detail.
+- **Wind** — the shared Weibull-distributed wind speed through a cut-in /
+  cubic / rated / cut-out turbine power curve (the knobs). Lulls and highs
+  come from the synoptic driver, not per-profile dice.
+- **Demand** — residential (overnight base, morning ramp, midday dip, evening
+  peak, weekday/weekend shift), commercial (business-hours plateau, weekend-
+  light), industrial (flat two-shift, weekday-heavy), built from smooth
+  24 h-periodic bumps/logistics; heating/cooling gains couple demand to the
+  shared temperature.
+
+**Determinism decision:** all stochasticity is *value noise* — smoothed hashes
+of (seed, absolute-time coordinate) in `random.ts` — rather than a sequential
+RNG. Autocorrelation ("smooth, not white") comes from the interpolation; any
+step is evaluable in any order; a run is exactly reproducible; and the same
+calendar date always gets the same weather under the same seed regardless of
+the run window. This removed a whole class of lazily-extended-series cache
+machinery the AR(1) alternative would have needed.
+
+## 22. Weather layer: one synoptic driver, correlated by construction
+
+**Decision: ONE shared `WeatherState` (temperature, cloud, wind speed) per
+calendar step, generated from a scenario (seed + regime: latitude, mean/
+seasonal/diurnal temperature, wind climate). The correlation structure hangs
+off a single slow "synoptic" driver s ∈ [-1,1] (~60 h noise ≈ passing pressure
+systems): high s = low-pressure = windy AND cloudy AND mild; low s =
+anticyclone = calm AND clear AND cold-in-winter / hot-in-summer.** Profiles
+read this one state instead of rolling independent randomness, so the physical
+combinations the brief demands *emerge*: tests scan a January fortnight and
+find real dunkelflaute evenings (< 2 °C, < 4 m/s, residential factor > 0.85,
+zero wind AND solar output) and July middays with high solar + low demand.
+Measured couplings under the default seed: corr(wind, cloud) ≈ +0.65,
+corr(temperature, evening residential demand) ≈ −0.5.
+
+The "scenario" bundle: the scenario object carries weather regime + seed; the
+calendar window is `planningConfig` and profile assignments live on units —
+the saved system file contains all three, so a file IS a complete scenario.
+
+## 23. Composed units (and how renewables clear the market)
+
+New unit types are registry entries only — zero new engine paths:
+
+- **Hydro dam** = inflow-driven + storage-backed + dispatchable(+FCR) +
+  emitting(hydro): inflow tops the reservoir up each step (spill reported when
+  full), the merit order dispatches the turbine (hydro's ≈$7 marginal cost
+  runs it early), and the energy cap `min(rating, SoC/h)` makes an empty
+  reservoir a run-of-river plant. The chain inflow → SoC → dispatch is the
+  trait composition working, and is unit-tested end to end. In dynamic mode
+  the same unit generates, drains SoC through the SoC gate, and the river
+  keeps filling in real time.
+- **Pumped hydro** = the same traits minus inflow; default 'setpoint' mode
+  pumps on a negative setpoint (consumes to charge) and can be switched to
+  Load-Follow to sell the reservoir into the stack. No price arbitrage
+  optimiser — deliberate, consistent with decision 11's "no optimisation by
+  default".
+- **Wind/solar farm** = profile-driven + dispatchable + emitting(0) [+ FCR]:
+  the brief's minimal trait list gained `dispatchable` ON PURPOSE — the
+  profile caps the offered capacity (`capOf` seam, decision 19) and the merit
+  order then dispatches/curtails renewables *naturally* at their ≈$0–1
+  marginal cost, instead of a bespoke must-run-then-curtail code path. FCR-
+  enabled farms carve reserve headroom out of the energy offer, which is
+  exactly curtailment-headroom frequency response.
+- **Loads** gained an inert profile trait (null attachment = Run-1 behaviour)
+  so demand profiles and CSVs can drive them.
+
+## 24. Schema v3 and CSV import
+
+v3 adds top-level `profiles` and `scenario` plus per-node `profile`/`inflow`
+blocks; `parseSystemFile` migrates v1 → v2 → v3 (older files get an empty
+profile list and the default scenario), and hydration normalises units against
+their type's trait set so pre-profile-era loads gain the inert trait. The
+golden v1 fixture now proves the full two-hop chain.
+
+CSV import maps onto the SAME profile object (`profile.data` overrides the
+procedural model; "Clear CSV" reverts). Accepted shape, documented in
+`parseProfileCsv`: lines of `timestamp,mw` (ISO 8601) or `hour,mw`; header
+auto-skipped; interval inferred from the first two rows. Values are
+normalised to the series peak (peak kept for display), so one metered series
+can calibrate any number of units — the unit's rating rescales the shape,
+which is what "calibrate a procedural profile" means here. Timestamped series
+align to absolute calendar time; untimestamped ones anchor at the run start;
+both wrap.

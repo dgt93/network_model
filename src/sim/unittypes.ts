@@ -3,6 +3,7 @@
 // a data change here; all behaviour lives in the traits (traits.ts) and the
 // two step paths that orchestrate them.
 
+import type { ProfileKind } from './profiles';
 import type { TechType } from './tech';
 import type { TraitName, Unit } from './types';
 
@@ -31,6 +32,8 @@ export interface UnitTypeSpec {
   traits: readonly TraitName[];
   /** Default technology shown for mix/emissions accounting (emitting trait). */
   defaultTech?: TechType;
+  /** Which profile kind can be attached to this type's profile trait. */
+  profileKind?: ProfileKind;
   /** Factory: fresh trait states with dynamics zeroed. */
   create(): TraitStates;
 }
@@ -68,9 +71,14 @@ export const UNIT_TYPES: Record<string, UnitTypeSpec> = {
     glyph: 'L',
     icon: '◼',
     gridForming: false,
-    traits: ['demand'],
+    // "Plain demand" — but profile-attachable, so a demand profile or an
+    // imported CSV can drive it. With no profile attached (profileId null)
+    // it behaves exactly like the Run-1 load.
+    traits: ['demand', 'profile-driven'],
+    profileKind: 'demand',
     create: () => ({
       demand: { demandTargetMW: 80, rampRateMWs: 2, autoCurve: false, demandMW: 0, servedMW: 0 },
+      profile: { profileId: null, factor: 1 },
     }),
   },
   storage: {
@@ -107,6 +115,121 @@ export const UNIT_TYPES: Record<string, UnitTypeSpec> = {
     gridForming: false,
     traits: [],
     create: () => ({}),
+  },
+  // ---- composed unit types (the payoff of the trait refactor) ----
+  hydro: {
+    id: 'hydro',
+    label: 'Hydro Dam',
+    nameBase: 'Dam',
+    glyph: 'H',
+    icon: '≋',
+    gridForming: true,
+    traits: ['inflow-driven', 'storage-backed', 'dispatchable', 'frequency-responsive', 'emitting'],
+    defaultTech: 'hydro',
+    create: () => ({
+      dispatch: {
+        mode: 'loadfollow', // dispatch draws the reservoir down
+        committedMW: 100, // turbine rating
+        offerPrice: null, // hydro marginal cost ($7 VOM) — cheap, runs early
+        rampRateMWs: 10,
+        setpointMW: 0,
+        baseTargetMW: 0,
+        baseMW: 0,
+        agcMW: 0,
+        outputMW: 0,
+      },
+      storage: { capacityMWh: 600, socMWh: 300 }, // the reservoir
+      inflow: { inflowMW: 30, spillMWh: 0 }, // user-controlled water inflow
+      freq: { fcrEnabled: true, fcrUpMW: 10, fcrDownMW: 10, inertiaH: 4, fcrMW: 0 },
+      emitting: { tech: 'hydro' },
+    }),
+  },
+  'pumped-hydro': {
+    id: 'pumped-hydro',
+    label: 'Pumped Hydro',
+    nameBase: 'PHS',
+    glyph: 'P',
+    icon: '⇅',
+    gridForming: true,
+    traits: ['storage-backed', 'dispatchable', 'frequency-responsive', 'emitting'],
+    defaultTech: 'hydro',
+    create: () => ({
+      dispatch: {
+        // Setpoint mode by default: negative setpoint pumps (consumes to
+        // charge), positive generates. Switch to Load-Follow to sell the
+        // upper reservoir into the merit order instead.
+        mode: 'setpoint',
+        committedMW: 100,
+        offerPrice: null,
+        rampRateMWs: 10,
+        setpointMW: 0,
+        baseTargetMW: 0,
+        baseMW: 0,
+        agcMW: 0,
+        outputMW: 0,
+      },
+      storage: { capacityMWh: 400, socMWh: 200 },
+      freq: { fcrEnabled: true, fcrUpMW: 15, fcrDownMW: 15, inertiaH: 3, fcrMW: 0 },
+      emitting: { tech: 'hydro' },
+    }),
+  },
+  'wind-farm': {
+    id: 'wind-farm',
+    label: 'Wind Farm',
+    nameBase: 'Wind',
+    glyph: 'W',
+    icon: '⌁',
+    gridForming: true,
+    traits: ['profile-driven', 'dispatchable', 'frequency-responsive', 'emitting'],
+    defaultTech: 'wind',
+    profileKind: 'wind',
+    create: () => ({
+      dispatch: {
+        // Offered at wind marginal cost (≈$1) with capacity capped by the
+        // profile: merit order dispatches it first and curtails naturally.
+        mode: 'loadfollow',
+        committedMW: 100,
+        offerPrice: null,
+        rampRateMWs: 20,
+        setpointMW: 0,
+        baseTargetMW: 0,
+        baseMW: 0,
+        agcMW: 0,
+        outputMW: 0,
+      },
+      profile: { profileId: null, factor: 1 },
+      // FCR off by default — enabling it carves curtailment headroom out of
+      // the energy offer, which is exactly how a wind farm provides reserve.
+      freq: { fcrEnabled: false, fcrUpMW: 5, fcrDownMW: 5, inertiaH: 0.5, fcrMW: 0 },
+      emitting: { tech: 'wind' }, // 0 tCO2/MWh
+    }),
+  },
+  'solar-farm': {
+    id: 'solar-farm',
+    label: 'Solar Farm',
+    nameBase: 'PV',
+    glyph: 'V',
+    icon: '☼',
+    gridForming: true,
+    traits: ['profile-driven', 'dispatchable', 'frequency-responsive', 'emitting'],
+    defaultTech: 'solar',
+    profileKind: 'solar',
+    create: () => ({
+      dispatch: {
+        mode: 'loadfollow',
+        committedMW: 100,
+        offerPrice: null,
+        rampRateMWs: 30,
+        setpointMW: 0,
+        baseTargetMW: 0,
+        baseMW: 0,
+        agcMW: 0,
+        outputMW: 0,
+      },
+      profile: { profileId: null, factor: 1 },
+      freq: { fcrEnabled: false, fcrUpMW: 5, fcrDownMW: 5, inertiaH: 0, fcrMW: 0 },
+      emitting: { tech: 'solar' },
+    }),
   },
 };
 

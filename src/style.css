@@ -114,9 +114,12 @@ body.mode-planning .dyn-only { display: none !important; }
   font-weight: 600;
   margin-bottom: 8px;
 }
-#props-panel { flex: 0 0 auto; border-bottom: 1px solid var(--border); max-height: 42%; overflow-y: auto; }
-#market-panel { flex: 0 0 auto; border-bottom: 1px solid var(--border); }
+#props-panel { flex: 0 0 auto; border-bottom: 1px solid var(--border); max-height: 38%; overflow-y: auto; }
+#market-panel { flex: 0 0 auto; border-bottom: 1px solid var(--border); max-height: 24%; overflow-y: auto; }
+#profiles-panel { flex: 0 0 auto; border-bottom: 1px solid var(--border); max-height: 34%; overflow-y: auto; }
 #stats-panel { flex: 1; overflow-y: auto; }
+.profile-block { border: 1px solid var(--border); border-radius: 6px; padding: 6px 8px; margin: 8px 0; }
+.profile-block .prop-row input[type='text'] { flex: 1; width: auto; }
 .hint { color: var(--muted); }
 
 /* properties form */

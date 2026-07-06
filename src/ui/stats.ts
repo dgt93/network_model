@@ -91,6 +91,14 @@ export class StatsPanel {
     const hist = e.planningHistory;
     const last = hist[hist.length - 1];
 
+    const w = e.currentWeather;
+    if (w) {
+      parts.push(`
+        <div class="island-block">
+          <div class="kv"><span>Weather</span><span class="mono">${w.tempC.toFixed(1)} °C · ${(w.cloud01 * 100).toFixed(0)}% cloud · ${w.windMps.toFixed(1)} m/s</span></div>
+        </div>`);
+    }
+
     if (last) {
       let cumGenMWh = 0;
       let cumEmisT = 0;

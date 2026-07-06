@@ -30,6 +30,7 @@ import {
   planningStoragePower,
 } from './traits';
 import { isGridForming } from './unittypes';
+import type { WeatherState } from './weather';
 import {
   NOMINAL_HZ,
   hasDemand,
@@ -71,6 +72,8 @@ export interface PlanningStepRecord {
   avgPrice: number;
   /** Lines loaded above their thermal limit (violations, not trips). */
   overloadedLineIds: string[];
+  /** Shared weather this step (attached by the engine; absent in bare solves). */
+  weather?: WeatherState;
 }
 
 /** Per-unit planning-step context hooks (profile availability), set by the engine. */

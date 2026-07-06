@@ -40,6 +40,8 @@ import {
   type StepMinutes,
 } from './calendar';
 import { planningFreq, solvePlanningStep, type PlanningStepRecord } from './planning';
+import { createProfile, profileFactor, type Profile, type ProfileKind } from './profiles';
+import { defaultScenario, weatherAt, type WeatherScenario, type WeatherState } from './weather';
 import { hydrateLine, hydrateNode, type SystemFile } from './serialize';
 
 export const DT = 0.1; // fixed physics step (s of sim time)
@@ -80,6 +82,13 @@ export class Engine {
   market: MarketParams = defaultMarketParams();
   /** Pricing seam: swap for a nodal scheme later without touching the engine. */
   pricing: PricingScheme = new SmpPricing();
+
+  /** Reusable time profiles, attached to profile-driven units by id. */
+  profiles = new Map<string, Profile>();
+  /** Shared weather scenario driving solar, wind and demand profiles together. */
+  scenario: WeatherScenario = defaultScenario();
+  /** Weather of the last solved planning step (display). */
+  currentWeather: WeatherState | null = null;
 
   // ---- run mode (dynamic = sub-second physics; planning = quasi-steady) ----
   mode: RunMode = 'dynamic';
@@ -180,6 +189,36 @@ export class Engine {
     return `Line ${a}–${b}`;
   }
 
+  // ---------------------------------------------------------------- profiles
+
+  addProfile(kind: ProfileKind): Profile {
+    const p = createProfile(kind, `p${++this.idCounter}`);
+    this.profiles.set(p.id, p);
+    return p;
+  }
+
+  /** Delete a profile and detach it from every unit that used it. */
+  removeProfile(id: string) {
+    this.profiles.delete(id);
+    for (const n of this.nodes.values()) {
+      if (n.profile?.profileId === id) {
+        n.profile.profileId = null;
+        n.profile.factor = 1;
+      }
+    }
+  }
+
+  /** Units currently driven by a given profile (one profile → many units). */
+  unitsUsingProfile(id: string): Unit[] {
+    return [...this.nodes.values()].filter((n) => n.profile?.profileId === id);
+  }
+
+  /** Weather at a planning step index under the current scenario + calendar. */
+  weatherFor(stepIndex: number): WeatherState {
+    const cfg = { startISO: this.planningConfig.startISO, stepMinutes: this.planningConfig.stepMinutes };
+    return weatherAt(this.scenario, instantAt(cfg, stepIndex));
+  }
+
   /**
    * Replace the whole system from a system file: topology, configs,
    * market and mode/horizon settings. All transient state is discarded and
@@ -212,6 +251,13 @@ export class Engine {
       this.lines.set(l.id, l);
       maxId = Math.max(maxId, idNum(l.id));
     }
+    this.profiles.clear();
+    for (const p of file.profiles) {
+      this.profiles.set(p.id, structuredClone(p));
+      maxId = Math.max(maxId, idNum(p.id));
+    }
+    this.scenario = structuredClone(file.scenario);
+    this.currentWeather = null;
     this.idCounter = maxId;
     this.market = {
       carbonPricePerT: file.market.carbonPricePerT,
@@ -382,6 +428,21 @@ export class Engine {
     if (this.mode !== 'planning' || this.planningDone) return false;
     const cfg = { startISO: this.planningConfig.startISO, stepMinutes: this.planningConfig.stepMinutes };
     const instant = instantAt(cfg, this.planningStepIndex);
+    const weather = weatherAt(this.scenario, instant);
+    this.currentWeather = weather;
+    const ctx = {
+      instant,
+      stepIndex: this.planningStepIndex,
+      stepMinutes: this.planningConfig.stepMinutes,
+      weather,
+      scenario: this.scenario,
+    };
+    const hooks = {
+      profileFactor: (u: Unit): number => {
+        const p = u.profile?.profileId ? this.profiles.get(u.profile.profileId) : undefined;
+        return p ? profileFactor(p, ctx) : 1;
+      },
+    };
     const rec = solvePlanningStep(
       this.nodes,
       this.lines,
@@ -390,7 +451,9 @@ export class Engine {
       instant,
       this.planningConfig.stepMinutes,
       this.planningStepIndex,
+      hooks,
     );
+    rec.weather = weather;
     this.planningHistory.push(rec);
     this.planningStepIndex++;
     this.applyPlanningToIslands(rec);
@@ -427,8 +490,15 @@ export class Engine {
   step(dt: number) {
     this.timeS += dt;
 
-    // 1. Demand units slew toward their (possibly time-varying) targets.
+    // 1. Demand units slew toward their (possibly time-varying) targets;
+    //    inflow-driven reservoirs keep filling in real time.
     for (const n of this.nodes.values()) {
+      if (n.inflow && n.storage && dt > 0) {
+        n.storage.socMWh = Math.min(
+          n.storage.capacityMWh,
+          n.storage.socMWh + (Math.max(0, n.inflow.inflowMW) * dt) / 3600,
+        );
+      }
       if (!hasDemand(n)) continue;
       const target = this.loadTargetNow(n);
       n.demand.demandMW = slewToward(n.demand.demandMW, target, n.demand.rampRateMWs, dt);
@@ -712,7 +782,9 @@ export class Engine {
   }
 
   private loadTargetNow(l: Unit & { demand: NonNullable<Unit['demand']> }): number {
-    return demandTargetNow(l.demand, this.timeS);
+    // In dynamic mode a profile-driven load holds the factor last evaluated
+    // in planning (the dual-mode handoff carries the operating point over).
+    return demandTargetNow(l.demand, this.timeS) * (l.profile?.factor ?? 1);
   }
 
   /** Market units (dispatchable, non-setpoint) in an island — the old "gens". */
